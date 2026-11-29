@@ -15,11 +15,6 @@ import javax.annotation.Resource;
 import java.util.List;
 import java.util.stream.Collectors;
 
-/**
- *
- * @author xiaofuge bugstack.cn @小傅哥
- * 2026/1/20 08:23
- */
 @Slf4j
 @RestController
 @RequestMapping("/api/v1/")

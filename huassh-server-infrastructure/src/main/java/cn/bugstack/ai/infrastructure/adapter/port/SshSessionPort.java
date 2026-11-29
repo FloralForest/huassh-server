@@ -1,6 +1,6 @@
 package cn.bugstack.ai.infrastructure.adapter.port;
 
-import cn.bugstack.ai.domain.agent.adapter.port.ISshSessionPort;
+import cn.bugstack.ai.domain.ssh.adapter.port.ISshSessionPort;
 import com.jcraft.jsch.JSch;
 import com.jcraft.jsch.JSchException;
 import com.jcraft.jsch.Session;

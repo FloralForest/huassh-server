@@ -1,4 +1,4 @@
-package cn.bugstack.ai.domain.agent.adapter.port;
+package cn.bugstack.ai.domain.ssh.adapter.port;
 
 /**
  * SSH 会话服务接口

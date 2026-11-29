@@ -12,9 +12,6 @@ import javax.annotation.Resource;
 
 /**
  * 根节点
- *
- * @author xiaofuge bugstack.cn @小傅哥
- * 2025/12/17 08:16
  */
 @Slf4j
 @Service

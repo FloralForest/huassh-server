@@ -7,7 +7,7 @@
       <groupId>io.github.fuzhengwei</groupId>
       <artifactId>ddd-scaffold-lite-jdk17</artifactId>
       <version>1.5</version>
-      <description>ddd scaffold lite ddd jdk 17 by xiaofuge</description>
+      <description>Lightweight DDD scaffold for JDK 17</description>
     </archetype>
     <archetype>
       <groupId>cn.bugstack.ai</groupId>

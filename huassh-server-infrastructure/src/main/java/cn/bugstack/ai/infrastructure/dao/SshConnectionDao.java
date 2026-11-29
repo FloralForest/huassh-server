@@ -3,6 +3,7 @@ package cn.bugstack.ai.infrastructure.dao;
 import cn.bugstack.ai.infrastructure.dao.jooq.tables.records.SshConnectionRecord;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
+import org.jooq.Record;
 import org.jooq.Record7;
 import org.jooq.Records;
 import org.jooq.ResultQuery;
@@ -37,6 +38,50 @@ public class SshConnectionDao {
                 .returningResult(connection.ID)
                 .fetchSingle()
                 .value1();
+    }
+
+    public long insert(SshConnectionRecord record) {
+        return dsl.insertInto(SSH_CONNECTION)
+                .set(record)
+                .returningResult(SSH_CONNECTION.ID)
+                .fetchSingle()
+                .value1();
+    }
+
+    public int update(String userId, String connectionId, SshConnectionRecord values) {
+        return dsl.update(SSH_CONNECTION).set(values).where(ownedConnection(userId, connectionId)).execute();
+    }
+
+    public int delete(String userId, String connectionId) {
+        return dsl.update(SSH_CONNECTION)
+                .set(SSH_CONNECTION.DELETED, (byte) 1)
+                .where(ownedConnection(userId, connectionId))
+                .execute();
+    }
+
+    public Optional<SshConnectionRecord> findDetails(String userId, String connectionId) {
+        return selectDetails(ownedConnection(userId, connectionId))
+                .fetchOptional(row -> row.into(SSH_CONNECTION));
+    }
+
+    public List<SshConnectionRecord> findDetailsByUser(String userId) {
+        return selectDetails(visibleTo(userId)).fetch(row -> row.into(SSH_CONNECTION));
+    }
+
+    public Optional<SshConnectionRecord> findForAuth(String userId, String connectionId) {
+        return dsl.selectFrom(SSH_CONNECTION).where(ownedConnection(userId, connectionId)).fetchOptional();
+    }
+
+    static Condition ownedConnection(String userId, String connectionId) {
+        return visibleTo(userId).and(SSH_CONNECTION.CONNECTION_ID.eq(connectionId));
+    }
+
+    private ResultQuery<Record> selectDetails(Condition condition) {
+        var c = SSH_CONNECTION;
+        // 详情和列表的 SQL 均不读取凭据；只在建立会话时单独查询。
+        return dsl.select(List.of(c.ID, c.CONNECTION_ID, c.CONNECTION_NAME, c.HOST, c.PORT,
+                        c.USERNAME, c.AUTH_TYPE, c.STATUS, c.ENCRYPTED, c.USER_ID, c.CREATED_AT, c.UPDATED_AT))
+                .from(c).where(condition).orderBy(c.CREATED_AT.desc(), c.ID.desc());
     }
 
     public Optional<ConnectionSummary> findByUserAndId(String userId, String connectionId) {

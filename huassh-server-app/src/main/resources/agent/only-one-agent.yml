@@ -31,9 +31,9 @@ ai:
 #                - type: directory
             agents:
               - name: onlyAgent
-                description: 小傅哥学习项目计划
+                description: 编程实战学习计划
                 instruction: |
-                  通过百度检索小傅哥编程实战项目，并根据检索内容，针对初学用户给出学习计划。
+                  通过百度检索适合初学者的编程实战项目，并根据检索内容给出学习计划。
             runner:
               agent-name: onlyAgent
               plugin-name-list:
