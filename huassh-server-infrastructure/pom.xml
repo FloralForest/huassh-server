@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>cn.bugstack.ai</groupId>
+        <artifactId>huassh-server</artifactId>
+        <version>1.0</version>
+    </parent>
+
+    <artifactId>huassh-server-infrastructure</artifactId>
+
+    <dependencies>
+        <!-- 查询使用 jOOQ DSL；版本由 Spring Boot 的依赖管理统一提供。 -->
+        <dependency>
+            <groupId>org.jooq</groupId>
+            <artifactId>jooq</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+        </dependency>
+
+        <!-- 系统模块 -->
+        <dependency>
+            <groupId>cn.bugstack.ai</groupId>
+            <artifactId>huassh-server-domain</artifactId>
+        </dependency>
+
+        <!-- SSH 连接库 -->
+        <dependency>
+            <groupId>com.jcraft</groupId>
+            <artifactId>jsch</artifactId>
+            <version>0.1.54</version>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <finalName>huassh-server-infrastructure</finalName>
+    </build>
+
+    <!-- 仅显式启用 jooq-codegen 才读取本机数据库元数据；普通编译使用已生成的 Java 类型。 -->
+    <profiles>
+        <profile>
+            <id>jooq-codegen</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>properties-maven-plugin</artifactId>
+                        <version>1.2.1</version>
+                        <executions>
+                            <execution>
+                                <id>load-local-ssh-db-credentials</id>
+                                <phase>initialize</phase>
+                                <goals><goal>read-project-properties</goal></goals>
+                                <configuration>
+                                    <!-- 与 Spring Boot 共用被 Git 忽略的文件；文件只放数据库账号和密码。 -->
+                                    <files>
+                                        <file>${project.basedir}/../huassh-server-app/.local-config/ssh-db.properties</file>
+                                    </files>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.jooq</groupId>
+                        <artifactId>jooq-codegen-maven</artifactId>
+                        <version>${jooq.version}</version>
+                        <executions>
+                            <execution>
+                                <goals>
+                                    <goal>generate</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                        <dependencies>
+                            <dependency>
+                                <groupId>com.mysql</groupId>
+                                <artifactId>mysql-connector-j</artifactId>
+                                <version>${mysql.version}</version>
+                            </dependency>
+                        </dependencies>
+                        <configuration>
+                            <jdbc>
+                                <!-- connectTimeout / socketTimeout 的单位为毫秒；XML 中 & 要写成 &amp;。 -->
+                                <driver>com.mysql.cj.jdbc.Driver</driver>
+                                <url>jdbc:mysql://127.0.0.1:3306/ssh?connectTimeout=5000&amp;socketTimeout=15000</url>
+                                <!-- 属性在 initialize 阶段才注入；只忽略 IDEA 对这两项的静态误报。 -->
+                                <!--suppress UnresolvedMavenProperty, MavenModelInspection -->
+                                <user>${SSH_DB_USER}</user>
+                                <!--suppress UnresolvedMavenProperty, MavenModelInspection -->
+                                <password>${SSH_DB_PASSWORD}</password>
+                            </jdbc>
+                            <generator>
+                                <database>
+                                    <!-- 只生成 SSH 连接主表、配置表；不处理其他库或例程。 -->
+                                    <name>org.jooq.meta.mysql.MySQLDatabase</name>
+                                    <inputSchema>ssh</inputSchema>
+                                    <includes>ssh_connection|ssh_connection_config</includes>
+                                    <includeRoutines>false</includeRoutines>
+                                    <includeTriggers>false</includeTriggers>
+                                </database>
+                                <generate>
+                                    <generatedAnnotationDate>false</generatedAnnotationDate>
+                                </generate>
+                                <target>
+                                    <!-- 仅此包为生成产物，手写查询放在包外，避免再生成时被覆盖。 -->
+                                    <packageName>cn.bugstack.ai.infrastructure.dao.jooq</packageName>
+                                    <directory>${project.basedir}/src/main/java</directory>
+                                </target>
+                            </generator>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
+</project>

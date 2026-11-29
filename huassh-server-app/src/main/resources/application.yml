@@ -1,0 +1,14 @@
+spring:
+  config:
+    name: huassh-server-app
+  profiles:
+    active: dev
+
+---
+# 目前只配置了 dev 数据源，其他环境不装配本地 SSH 数据库。
+spring:
+  config:
+    activate:
+      on-profile: "!dev"
+  autoconfigure:
+    exclude: org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration

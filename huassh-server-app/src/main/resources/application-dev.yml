@@ -1,0 +1,45 @@
+server:
+  # 本地工作台独立于 AI-Agent-Scaffold 的 8091 端口。
+  address: 127.0.0.1
+  port: 8092
+
+# 线程池配置
+thread:
+  pool:
+    executor:
+      config:
+        core-pool-size: 20
+        max-pool-size: 50
+        keep-alive-time: 5000
+        block-queue-size: 5000
+        policy: CallerRunsPolicy
+
+# 开发环境：加载智能体和本机 SSH 数据库配置。
+spring:
+  config:
+    import:
+#      - classpath:agent/test-agent-02.yml
+#      - classpath:agent/test-agent.yml
+      - classpath:agent/only-one-agent.yml
+#      - classpath:agent/parallel_research_app.yml
+      # 与 jOOQ 代码生成共用凭据文件；兼容从项目根目录或 app 模块启动。
+      - optional:file:./huassh-server-app/.local-config/ssh-db.properties
+      - optional:file:./.local-config/ssh-db.properties
+      - optional:file:./huassh-server-app/.local-config/agent-secrets.properties
+      - optional:file:./.local-config/agent-secrets.properties
+  datasource:
+    url: jdbc:mysql://127.0.0.1:3306/ssh?connectTimeout=5000&socketTimeout=15000
+    username: ${SSH_DB_USER}
+    password: ${SSH_DB_PASSWORD}
+  jooq:
+    sql-dialect: MYSQL
+  sql:
+    init:
+      # ssh 库已存在，启动时不执行建表或初始化数据脚本。
+      mode: never
+
+# 日志
+logging:
+  level:
+    root: info
+  config: classpath:logback-spring.xml
