@@ -117,14 +117,12 @@ public class SshConnectionService implements ISshConnectionDomainService {
 
         // 2. 建立 SSH 连接
         boolean usePrivateKey = entity.getAuthType() == AuthTypeEnum.PRIVATE_KEY;
-        boolean success = sshSessionService.connect(
-                connectionId,
-                entity.getHost(),
-                entity.getPort(),
-                entity.getUsername(),
-                usePrivateKey ? null : entity.getPassword(),
-                usePrivateKey ? entity.getPrivateKey() : null
-        );
+        String password = usePrivateKey ? null : entity.getPassword();
+        String privateKey = usePrivateKey ? entity.getPrivateKey() : null;
+        var config = repository.queryConnectionConfigById(userId, connectionId);
+        boolean success = config == null
+                ? sshSessionService.connect(connectionId, entity.getHost(), entity.getPort(), entity.getUsername(), password, privateKey)
+                : sshSessionService.connect(connectionId, entity.getHost(), entity.getPort(), entity.getUsername(), password, privateKey, config);
 
         // 3. 更新连接状态
         repository.updateConnectionStatus(userId, connectionId,

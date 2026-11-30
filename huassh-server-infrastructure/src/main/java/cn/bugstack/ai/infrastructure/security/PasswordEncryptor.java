@@ -24,7 +24,7 @@ public class PasswordEncryptor {
 
     private final SecretKeySpec key;
 
-    public PasswordEncryptor(@Value("${HUASSH_SECRET_KEY:}") String configuredKey) {
+    public PasswordEncryptor(@Value("${huassh.ssh.secret-key:}") String configuredKey) {
         if (configuredKey == null || configuredKey.isBlank()) {
             key = null;
             return;

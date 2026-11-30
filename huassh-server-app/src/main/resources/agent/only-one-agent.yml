@@ -10,17 +10,17 @@ ai:
             agent-desc: 单一智能体
           module:
             ai-api:
-              base-url: https://apis.itedus.cn
+              base-url: "${AI_API_BASE_URL:https://apis.itedus.cn}"
               api-key: ${AI_API_KEY}
               completions-path: v1/chat/completions
               embeddings-path: v1/embeddings
             chat-model:
-              model: gpt-4.1
+              model: GLM-5.3-Flash
               tool-mcp-list:
                 - sse:
                     name: baidu-search
-                    base-uri: http://appbuilder.baidu.com/v2/ai_search/mcp/
-                    sse-endpoint: sse?api_key=${BAIDU_SEARCH_API_KEY}
+                    base-uri: "${BAIDU_SEARCH_BASE_URI:https://appbuilder.baidu.com/v2/ai_search/mcp/}" #百度千帆
+                    sse-endpoint: sse?api_key=${BAIDU_SEARCH_API_KEY} #百度千帆
                     request-timeout: 500000
                 - local:
                     name: myToolCallbackProvider

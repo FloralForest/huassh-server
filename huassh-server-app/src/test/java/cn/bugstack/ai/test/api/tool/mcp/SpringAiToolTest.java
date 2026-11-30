@@ -53,8 +53,9 @@ public class SpringAiToolTest {
     public static McpSyncClient sseMcpClient() {
 
         // 自己申请 api_key
-        HttpClientSseClientTransport sseClientTransport = HttpClientSseClientTransport.builder("http://appbuilder.baidu.com")
-                .sseEndpoint("/v2/ai_search/mcp/sse?api_key=" + System.getenv("BAIDU_SEARCH_API_KEY"))
+        HttpClientSseClientTransport sseClientTransport = HttpClientSseClientTransport.builder(
+                        System.getenv().getOrDefault("BAIDU_SEARCH_BASE_URI", "https://appbuilder.baidu.com/v2/ai_search/mcp/"))
+                .sseEndpoint("sse?api_key=" + System.getenv("BAIDU_SEARCH_API_KEY"))
                 .build();
 
         McpSyncClient mcpSyncClient = McpClient.sync(sseClientTransport).requestTimeout(Duration.ofMinutes(360)).build();

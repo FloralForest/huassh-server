@@ -10,7 +10,7 @@ ai:
             agent-desc: 一个测试的智能体
           module:
             ai-api:
-              base-url: https://apis.itedus.cn
+              base-url: "${AI_API_BASE_URL:https://apis.itedus.cn}"
               api-key: ${AI_API_KEY}
               completions-path: v1/chat/completions
               embeddings-path: v1/embeddings
@@ -19,13 +19,13 @@ ai:
               tool-mcp-list:
                 - sse:
                     name: baidu-search
-                    base-uri: http://appbuilder.baidu.com/v2/ai_search/mcp/
+                    base-uri: "${BAIDU_SEARCH_BASE_URI:https://appbuilder.baidu.com/v2/ai_search/mcp/}"
                     sse-endpoint: sse?api_key=${BAIDU_SEARCH_API_KEY}
                     request-timeout: 5000
                 - sse:
                     name: baidu-map
-                    base-uri: https://mcp.map.baidu.com/
-                    sse-endpoint: sse?ak=tV0NsP4Gmj8IL7mhvyjVZ7c6
+                    base-uri: "${BAIDU_MAP_BASE_URI:https://mcp.map.baidu.com/}"
+                    sse-endpoint: sse?ak=${BAIDU_MAP_API_KEY}
                     request-timeout: 5000
             agents:
               - name: CodeWriterAgent

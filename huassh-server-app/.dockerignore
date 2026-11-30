@@ -1,0 +1,6 @@
+# 只发送构建镜像所需的文件，本机密钥、日志和源码不进入构建上下文。
+**
+!Dockerfile
+!target/
+target/*
+!target/huassh-server-app.jar

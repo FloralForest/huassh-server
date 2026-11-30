@@ -150,7 +150,8 @@ public class SequentialAgentTest {
     }
 
     public static McpSyncClient sseMcpClient() {
-        HttpClientSseClientTransport sseClientTransport = HttpClientSseClientTransport.builder("http://appbuilder.baidu.com/v2/ai_search/mcp/")
+        HttpClientSseClientTransport sseClientTransport = HttpClientSseClientTransport.builder(
+                        System.getenv().getOrDefault("BAIDU_SEARCH_BASE_URI", "https://appbuilder.baidu.com/v2/ai_search/mcp/"))
                 .sseEndpoint("sse?api_key=" + System.getenv("BAIDU_SEARCH_API_KEY"))
                 .build();
 

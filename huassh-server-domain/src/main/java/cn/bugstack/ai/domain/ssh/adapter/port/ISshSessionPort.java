@@ -1,5 +1,7 @@
 package cn.bugstack.ai.domain.ssh.adapter.port;
 
+import cn.bugstack.ai.domain.ssh.model.entity.SshConnectionConfigEntity;
+
 /**
  * SSH 会话服务接口
  * 用于建立/断开 SSH 连接
@@ -19,6 +21,10 @@ public interface ISshSessionPort {
      */
     boolean connect(String connectionId, String host, int port, String username,
                     String password, String privateKey);
+
+    /** 建立带高级参数的服务端会话；不自动执行保存的启动命令。 */
+    boolean connect(String connectionId, String host, int port, String username,
+                    String password, String privateKey, SshConnectionConfigEntity config);
 
     /**
      * 断开 SSH 连接

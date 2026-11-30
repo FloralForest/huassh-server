@@ -6,18 +6,25 @@
 set -e
 
 # Define variables for the registry and image
-ALIYUN_REGISTRY="registry.cn-hangzhou.aliyuncs.com"
-NAMESPACE="system"
-IMAGE_NAME="huassh-server-app"
-IMAGE_TAG="1.0"
+ALIYUN_REGISTRY="${ALIYUN_REGISTRY:-registry.cn-hangzhou.aliyuncs.com}"
+NAMESPACE="${NAMESPACE:-system}"
+IMAGE_NAME="${IMAGE_NAME:-huassh-server-app}"
+IMAGE_TAG="${IMAGE_TAG:-1.0}"
 
-# 读取本地配置文件
-if [ -f ".local-config" ]; then
-  source .local-config
-else
-  echo ".local-config 文件不存在，请创建并填写 ALIYUN_USERNAME 和 ALIYUN_PASSWORD"
-  exit 1
+# CI 可直接注入环境变量；本地开发从忽略目录补充缺失的账号或密码。
+if [ -z "${ALIYUN_USERNAME:-}" ] || [ -z "${ALIYUN_PASSWORD:-}" ]; then
+  config_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/.local-config"
+  if [ -f "$config_dir/aliyun.env" ]; then
+    selected_user="${ALIYUN_USERNAME:-}"
+    selected_password="${ALIYUN_PASSWORD:-}"
+    source "$config_dir/aliyun.env"
+    ALIYUN_USERNAME="${selected_user:-${ALIYUN_USERNAME:-}}"
+    ALIYUN_PASSWORD="${selected_password:-${ALIYUN_PASSWORD:-}}"
+    unset selected_user selected_password
+  fi
 fi
+: "${ALIYUN_USERNAME:?请设置 ALIYUN_USERNAME 或配置 .local-config/aliyun.env}"
+: "${ALIYUN_PASSWORD:?请设置 ALIYUN_PASSWORD 或配置 .local-config/aliyun.env}"
 
 # Login to Aliyun Docker Registry
 echo "Logging into Aliyun Docker Registry..."

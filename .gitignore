@@ -44,6 +44,10 @@ build/
 
 # Local credentials, IDE launches and diagnostics.
 .local-config
+# Real deployment files stay outside Git; the .example template remains tracked.
+huassh.properties
+ssh-db.properties
+agent-secrets.properties
 .env
 .env.*
 !.env.example
