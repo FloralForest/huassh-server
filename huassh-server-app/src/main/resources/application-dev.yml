@@ -26,6 +26,7 @@ spring:
 #      - classpath:agent/test-agent-02.yml
 #      - classpath:agent/test-agent.yml
       - classpath:agent/only-one-agent.yml
+      - classpath:agent/ssh-agent.yml
 #      - classpath:agent/parallel_research_app.yml
       # 本机可用忽略文件，服务器可用环境变量或外置配置覆盖。
       - optional:file:./huassh-server-app/.local-config/ssh-db.properties

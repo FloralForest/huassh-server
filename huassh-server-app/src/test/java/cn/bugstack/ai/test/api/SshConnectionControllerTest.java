@@ -4,7 +4,7 @@ import cn.bugstack.ai.domain.ssh.model.entity.SshConnectionConfigEntity;
 import cn.bugstack.ai.domain.ssh.model.entity.SshConnectionEntity;
 import cn.bugstack.ai.domain.ssh.model.valobj.AuthTypeEnum;
 import cn.bugstack.ai.domain.ssh.model.valobj.ConnectionStatusEnum;
-import cn.bugstack.ai.domain.ssh.service.ISshConnectionDomainService;
+import cn.bugstack.ai.domain.ssh.service.ISshConnectionService;
 import cn.bugstack.ai.trigger.http.SshConnectionController;
 import org.junit.Before;
 import org.junit.Test;
@@ -46,7 +46,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 public class SshConnectionControllerTest {
     private static final String BASE = "/api/v1/ssh";
     @Autowired
-    private ISshConnectionDomainService service;
+    private ISshConnectionService service;
     @Autowired
     private WebApplicationContext context;
     private MockMvc mvc;
@@ -56,8 +56,8 @@ public class SshConnectionControllerTest {
     @Import(SshConnectionController.class)
     static class WebConfig {
         @Bean
-        ISshConnectionDomainService connectionService() {
-            return mock(ISshConnectionDomainService.class);
+        ISshConnectionService connectionService() {
+            return mock(ISshConnectionService.class);
         }
     }
 

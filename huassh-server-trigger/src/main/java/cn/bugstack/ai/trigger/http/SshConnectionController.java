@@ -1,6 +1,5 @@
 package cn.bugstack.ai.trigger.http;
 
-import cn.bugstack.ai.api.ISshConnectionService;
 import cn.bugstack.ai.api.dto.SshConnectionRequestDTO;
 import cn.bugstack.ai.api.dto.SshConnectionResponseDTO;
 import cn.bugstack.ai.api.response.Response;
@@ -8,7 +7,7 @@ import cn.bugstack.ai.domain.ssh.model.entity.SshConnectionConfigEntity;
 import cn.bugstack.ai.domain.ssh.model.entity.SshConnectionEntity;
 import cn.bugstack.ai.domain.ssh.model.valobj.AuthTypeEnum;
 import cn.bugstack.ai.domain.ssh.model.valobj.ConnectionStatusEnum;
-import cn.bugstack.ai.domain.ssh.service.ISshConnectionDomainService;
+import cn.bugstack.ai.domain.ssh.service.ISshConnectionService;
 import cn.bugstack.ai.types.enums.ResponseCode;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
@@ -38,10 +37,10 @@ import java.util.function.Supplier;
 @RequestMapping("/api/v1/ssh")
 @CrossOrigin(originPatterns = {"http://localhost:[*]", "http://127.0.0.1:[*]", "http://[::1]:[*]",
         "http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"})
-public class SshConnectionController implements ISshConnectionService {
+public class SshConnectionController implements cn.bugstack.ai.api.ISshConnectionService {
     // 接口还没有登录态；不能把客户端提交的 userId 当作身份凭据。
     private static final String LOCAL_USER = "default";
-    private final ISshConnectionDomainService sshConnectionDomainService;
+    private final ISshConnectionService sshConnectionDomainService;
 
     @ModelAttribute
     void requireLoopback(HttpServletRequest request) {

@@ -6,7 +6,7 @@ import cn.bugstack.ai.domain.ssh.model.entity.SshConnectionConfigEntity;
 import cn.bugstack.ai.domain.ssh.model.entity.SshConnectionEntity;
 import cn.bugstack.ai.domain.ssh.model.valobj.AuthTypeEnum;
 import cn.bugstack.ai.domain.ssh.model.valobj.ConnectionStatusEnum;
-import cn.bugstack.ai.domain.ssh.service.ISshConnectionDomainService;
+import cn.bugstack.ai.domain.ssh.service.ISshConnectionService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
@@ -21,7 +21,7 @@ import java.util.UUID;
 @Slf4j
 @Service
 @Profile("dev")
-public class SshConnectionService implements ISshConnectionDomainService {
+public class SshConnectionService implements ISshConnectionService {
 
     private final ISshConnectionRepository repository;
     private final ISshSessionPort sshSessionService;
