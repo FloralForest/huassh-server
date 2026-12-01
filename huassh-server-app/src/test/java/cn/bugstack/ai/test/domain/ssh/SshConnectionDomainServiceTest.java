@@ -6,7 +6,7 @@ import cn.bugstack.ai.domain.ssh.model.entity.SshConnectionEntity;
 import cn.bugstack.ai.domain.ssh.model.valobj.AuthTypeEnum;
 import cn.bugstack.ai.domain.ssh.model.valobj.ConnectionStatusEnum;
 import cn.bugstack.ai.domain.ssh.service.ISshConnectionDomainService;
-import cn.bugstack.ai.domain.ssh.service.SshConnectionService;
+import cn.bugstack.ai.domain.ssh.service.connection.SshConnectionService;
 import cn.bugstack.ai.infrastructure.adapter.repository.SshConnectionRepository;
 import cn.bugstack.ai.infrastructure.dao.SshConnectionConfigDao;
 import cn.bugstack.ai.infrastructure.dao.SshConnectionDao;
