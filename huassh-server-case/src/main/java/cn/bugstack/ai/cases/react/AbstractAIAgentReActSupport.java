@@ -22,7 +22,8 @@ import java.util.concurrent.TimeoutException;
 /**
  * ReAct 支撑类（抽象基类）
  *
- * <p>封装 ReAct 循环的通用能力：
+ * <p>参考 mobile-claw-case 的 AbstractAutoAgentSupport 设计，
+ * 封装 ReAct 循环的通用能力：
  * - 上下文管理（DynamicContext）
  * - SSE 事件发射
  * - 工具调用结果解析
@@ -61,9 +62,8 @@ public abstract class AbstractAIAgentReActSupport extends AbstractMultiThreadStr
     /**
      * 通用的 Bean 获取
      */
-    @SuppressWarnings("unchecked")
     protected <T> T getBean(String beanName) {
-        return (T) applicationContext.getBean(beanName);
+        return applicationContext.getBean(beanName, (Class<T>) Object.class);
     }
 
     // ═══════════════════════════════════════════════════════════════

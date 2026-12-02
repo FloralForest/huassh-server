@@ -1,16 +1,18 @@
 package cn.bugstack.ai.domain.agent.service.armory.matter.tools;
 
 import cn.bugstack.ai.domain.ssh.service.ISshTerminalService;
-import com.google.adk.tools.Annotations;
-import jakarta.annotation.Resource;
+import com.google.adk.tools.Annotations.Schema;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import jakarta.annotation.Resource;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
- * SSH 命令执行 ADK 工具，为智能体提供在 SSH 终端执行命令的能力
- * <p>
+ * SSH 命令执行 ADK 工具
+ * 为智能体提供在 SSH 终端执行命令的能力
+ *
  * 使用 ADK 的 @Schema 注解定义参数，支持 FunctionTool.create()
  */
 @Slf4j
@@ -20,14 +22,24 @@ public class SshExecuteAdkTool {
     @Resource
     private ISshTerminalService sshTerminalService;
 
-    // 仅使用当前调用线程显式绑定的会话。线程池复用或切换线程时不能继承其它请求的权限。
-    private static final ThreadLocal<String> currentTerminalSession = new ThreadLocal<>();
+    // 当前线程的终端会话 ID（使用 InheritableThreadLocal 支持异步线程继承）
+    private static final InheritableThreadLocal<String> currentTerminalSession = new InheritableThreadLocal<>();
+
+    /** 当前会话级终端会话ID（由 Controller 设置，优先级低于 ThreadLocal） */
+    private static volatile String sessionTerminalSessionId;
+
+    // 危险命令模式（需要用户确认），这些命令，也可以设计成配置来使用
+    private static final Pattern DANGEROUS_PATTERN = Pattern.compile(
+            "\\b(rm\\s+-rf\\s+/|dd\\s+if=|mkfs\\.|:\\(\\)\\s*\\{|>\\s*/dev/sd|chmod\\s+-R\\s+777\\s+/)\\b",
+            Pattern.CASE_INSENSITIVE
+    );
 
     /**
-     * 设置当前线程的终端会话 ID
+     * 设置当前线程的终端会话 ID（兼容旧接口）
      */
     public static void setCurrentTerminalSession(String terminalSessionId) {
         currentTerminalSession.set(terminalSessionId);
+        sessionTerminalSessionId = terminalSessionId;
         log.info("[ThreadLocal] 设置终端会话: thread={}, terminalSession={}",
                 Thread.currentThread().getName(), terminalSessionId);
     }
@@ -37,13 +49,27 @@ public class SshExecuteAdkTool {
      */
     public static void clearCurrentTerminalSession() {
         currentTerminalSession.remove();
+        sessionTerminalSessionId = null;
     }
 
+    /**
+     * 在 SSH 终端执行命令
+     *
+     * @param command 要执行的 Shell 命令
+     * @return 执行结果
+     */
     public Map<String, Object> executeCommand(
-            @Annotations.Schema(name = "command", description = "要执行的 Shell 命令，如: ls -la, apt install docker.io, docker --version")
+            @Schema(name = "command", description = "要执行的 Shell 命令，如: ls -la, apt install docker.io, docker --version")
             String command) {
 
+        // 优先从 ThreadLocal 获取，支持异步线程继承
         String terminalSessionId = currentTerminalSession.get();
+
+        // ThreadLocal 为空时回退到会话级变量（线程池场景下 ThreadLocal 可能失效）
+        if (terminalSessionId == null || terminalSessionId.isEmpty()) {
+            terminalSessionId = sessionTerminalSessionId;
+            log.info("[executeCommand] ThreadLocal 为空，回退到会话级变量: terminalSessionId={}", terminalSessionId);
+        }
 
         log.info("[executeCommand] thread={}, terminalSessionId={}, command={}",
                 Thread.currentThread().getName(), terminalSessionId, command);
@@ -57,11 +83,21 @@ public class SshExecuteAdkTool {
             );
         }
 
+        // 检查会话是否存在
         if (!sshTerminalService.sessionExists(terminalSessionId)) {
             log.warn("[executeCommand] 终端会话不存在: {}", terminalSessionId);
             return Map.of(
                     "success", false,
                     "output", "SSH 终端会话不存在或已关闭: " + terminalSessionId,
+                    "command", command
+            );
+        }
+
+        // 危险命令检测
+        if (DANGEROUS_PATTERN.matcher(command).find()) {
+            return Map.of(
+                    "success", false,
+                    "output", "⚠️ 危险命令被拦截: " + command + "\n该命令可能导致系统损坏或数据丢失。如确需执行，请手动在终端操作。",
                     "command", command
             );
         }
@@ -97,7 +133,6 @@ public class SshExecuteAdkTool {
                     "command", command
             );
         }
-
     }
 
     /**
