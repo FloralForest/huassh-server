@@ -4,44 +4,41 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 提示词领域服务接口
+ * 提示词服务接口
  * <p>
- * 封装动态 Prompt 构建、里程碑追踪、环境信息采集等能力，
- * 使 case 层仅依赖此接口，不直接接触 DynamicPromptBuilder / MilestoneTracker 等内部组件。
+ * 面向 Case 层提供动态 Prompt 能力：
+ * 1. 根据会话上下文（环境/任务/工具摘要/里程碑）构建富化消息
+ * 2. 记录里程碑事件
+ * 3. 清理会话级缓存
  */
 public interface IPromptService {
 
     /**
-     * 检测并记录里程碑事件（用户纠偏、任务切换、错误等）
+     * 构建带动态上下文前缀的富化消息。
      *
-     * @param sessionId 对话会话 ID
-     * @param role      消息角色："user" 或 "tool"
-     * @param content   消息内容
+     * @param userMessage       原始用户消息
+     * @param sessionId         会话 ID
+     * @param userId            用户 ID
+     * @param terminalSessionId 终端会话 ID
+     * @param recentCommands    最近执行命令
+     * @param messageHistory    对话历史
+     * @return 富化后的消息
+     */
+    String buildEnrichedMessage(String userMessage, String sessionId, String userId, String terminalSessionId, List<String> recentCommands, List<Map<String, Object>> messageHistory);
+
+    /**
+     * 检测并记录里程碑事件。
+     *
+     * @param sessionId 会话 ID
+     * @param role      角色
+     * @param content   内容
      */
     void detectAndRecordMilestone(String sessionId, String role, String content);
 
     /**
-     * 构建注入了动态上下文的用户消息
-     * <p>
-     * 内部完成以下工作：
-     * <br/>1. 从 SSH 终端采集环境信息（OS、用户、工作目录）
-     * <br/>2. 获取最近里程碑事件
-     * <br/>3. 构建 PromptContextVO 并生成消息前缀
-     * <br/>4. 将前缀与原始用户消息拼接
+     * 清理指定会话的里程碑缓存。
      *
-     * @param userMessage        原始用户消息
-     * @param sessionId          对话会话 ID
-     * @param terminalSessionId  SSH 终端会话 ID（可为 null）
-     * @param recentCommands     最近执行的命令列表
-     * @param messageHistory     对话历史记录
-     * @return 注入了动态上下文的用户消息
-     */
-    String buildEnrichedMessage(String userMessage, String sessionId, String terminalSessionId, List<String> recentCommands, List<Map<String, Object>> messageHistory);
-
-    /**
-     * 清除指定会话的里程碑记录
-     *
-     * @param sessionId 对话会话 ID
+     * @param sessionId 会话 ID
      */
     void clearMilestones(String sessionId);
 
