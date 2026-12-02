@@ -20,11 +20,11 @@ public class SshExecuteAdkTool {
     @Resource
     private ISshTerminalService sshTerminalService;
 
-    // 当前线程的终端会话 ID（使用 InheritableThreadLocal 支持异步线程继承）
-    private static final InheritableThreadLocal<String> currentTerminalSession = new InheritableThreadLocal<>();
+    // 仅使用当前调用线程显式绑定的会话。线程池复用或切换线程时不能继承其它请求的权限。
+    private static final ThreadLocal<String> currentTerminalSession = new ThreadLocal<>();
 
     /**
-     * 设置当前线程的终端会话 ID（兼容旧接口）
+     * 设置当前线程的终端会话 ID
      */
     public static void setCurrentTerminalSession(String terminalSessionId) {
         currentTerminalSession.set(terminalSessionId);
@@ -43,7 +43,6 @@ public class SshExecuteAdkTool {
             @Annotations.Schema(name = "command", description = "要执行的 Shell 命令，如: ls -la, apt install docker.io, docker --version")
             String command) {
 
-        // 优先从 ThreadLocal 获取，支持异步线程继承
         String terminalSessionId = currentTerminalSession.get();
 
         log.info("[executeCommand] thread={}, terminalSessionId={}, command={}",
