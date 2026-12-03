@@ -12,3 +12,6 @@ spring:
       on-profile: "!dev"
   autoconfigure:
     exclude: org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+  flyway:
+    # 与当前数据源范围保持一致；部署其他环境时需先配置该环境的数据源再开启迁移。
+    enabled: false
