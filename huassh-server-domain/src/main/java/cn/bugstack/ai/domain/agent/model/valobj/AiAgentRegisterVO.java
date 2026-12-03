@@ -52,6 +52,9 @@ public class AiAgentRegisterVO {
      */
     private Runner runner;
 
+    /** 工作流内唯一允许作为最终答复返回的 LLM 节点。 */
+    private String responseAgentName;
+
     /**
      * 智能体的 LLM API（与 Runner 共用同一套配置，
      * 供意图识别等旁路能力构建独立 ChatModel，避免单独配置模型）

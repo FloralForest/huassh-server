@@ -15,8 +15,10 @@ import cn.bugstack.ai.domain.agent.service.armory.matter.tools.SshExecuteAdkTool
 import cn.bugstack.ai.types.enums.ResponseCode;
 import cn.bugstack.ai.types.exception.AppException;
 import com.google.adk.agents.RunConfig;
+import com.google.adk.agents.LlmAgent;
 import com.google.adk.events.Event;
 import com.google.adk.runner.Runner;
+import com.google.adk.runner.InMemoryRunner;
 import com.google.adk.sessions.Session;
 import com.google.genai.types.Content;
 import com.google.genai.types.Part;
@@ -24,12 +26,17 @@ import io.reactivex.rxjava3.core.Flowable;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -39,6 +46,8 @@ public class ChatService implements IChatService {
             .streamingMode(RunConfig.StreamingMode.SSE)
             .autoCreateSession(true)
             .build();
+
+    private static final RunConfig WORKFLOW_RUN_CONFIG = RunConfig.builder().autoCreateSession(true).build();
 
     @Resource
     private DefaultArmoryFactory defaultArmoryFactory;
@@ -50,6 +59,8 @@ public class ChatService implements IChatService {
     private IChatHistoryRepository chatHistoryRepository;
 
     private final Map<String, String> userSessions = new ConcurrentHashMap<>();
+    private record ProgressSession(String agentId, String userId, String sessionId) {}
+    private final Set<ProgressSession> progressRuns = ConcurrentHashMap.newKeySet();
     /**
      * 业务会话到 SSH 终端会话的本地缓存。
      * <p>同时写入 {@link SshSessionContextRegistry}，用于子 Agent 在线程池中恢复终端上下文。</p>
@@ -69,6 +80,9 @@ public class ChatService implements IChatService {
             }
         }
 
+        // 配置 Map 的迭代顺序不保证默认选择：现有 SSH 入口优先，独立绘图入口置后。
+        agentList.sort(Comparator.comparingInt(agent -> "100000".equals(agent.getAgentId()) ? 0
+                : "100004".equals(agent.getAgentId()) ? 2 : 1));
         return agentList;
     }
 
@@ -83,6 +97,11 @@ public class ChatService implements IChatService {
         String appName = aiAgentRegisterVO.getAppName();
         Runner runner = aiAgentRegisterVO.getRunner();
         String sessionKey = agentId + ":" + userId;
+
+        // 绘图的新建对话必须真正隔离旧 XML；SSH 仍复用原来的默认会话。
+        if (runner instanceof InMemoryRunner) {
+            return runner.sessionService().createSession(appName, userId).blockingGet().id();
+        }
 
         return userSessions.computeIfAbsent(sessionKey, key -> {
             Session session = runner.sessionService().createSession(appName, userId)
@@ -147,9 +166,96 @@ public class ChatService implements IChatService {
         Content userMsg = Content.fromParts(Part.fromText(message));
         Flowable<Event> events = runner.runAsync(userId, sessionId, userMsg);
 
+        return collectOutputs(aiAgentRegisterVO, events);
+    }
+
+    @Override
+    public List<String> handleMessageWithProgress(String agentId, String userId, String sessionId, String message,
+                                                  Runnable onAccepted, Consumer<ChatProgress> onProgress) {
+        requireProgressText(agentId, "agentId", 128);
+        requireProgressText(userId, "userId", 128);
+        requireProgressText(sessionId, "sessionId", 128);
+        requireProgressText(message, "message", 4000);
+        AiAgentRegisterVO registered;
+        try {
+            registered = defaultArmoryFactory.getAiAgentRegisterVO(agentId);
+        } catch (NoSuchBeanDefinitionException ignored) {
+            throw new AppException(ResponseCode.ILLEGAL_PARAMETER.getCode(), "智能体不存在");
+        }
+        if (registered == null) {
+            throw new AppException(ResponseCode.ILLEGAL_PARAMETER.getCode(), "智能体不存在");
+        }
+        Session session = registered.getRunner().sessionService()
+                .getSession(registered.getAppName(), userId, sessionId, Optional.empty()).blockingGet();
+        if (session == null) {
+            throw new AppException(ResponseCode.ILLEGAL_PARAMETER.getCode(), "会话不存在或已失效，请新建对话");
+        }
+        String author = registered.getResponseAgentName();
+        if (author == null || author.isBlank()) {
+            if (!(registered.getRunner().agent() instanceof LlmAgent)) {
+                throw new AppException(ResponseCode.ILLEGAL_PARAMETER.getCode(), "进度接口要求工作流指定最终答复智能体");
+            }
+            author = registered.getRunner().agent().name();
+        }
+        ProgressSession key = new ProgressSession(agentId, userId, sessionId);
+        if (!progressRuns.add(key)) {
+            throw new AppException(ResponseCode.ILLEGAL_PARAMETER.getCode(), "该会话正在处理请求");
+        }
+        try (ChatProgressObserver observer = new ChatProgressObserver(onProgress)) {
+            onAccepted.run();
+            Content userMsg = Content.fromParts(Part.fromText(message));
+            String finalAuthor = author;
+            // 只在 Runner 之后过滤；内部节点仍完整执行并更新状态，不能向页面发送其正文。
+            return collectDisplayText(registered.getRunner().runAsync(userId, sessionId, userMsg, observer.config())
+                    .filter(event -> finalAuthor.equals(event.author()) && event.finalResponse()));
+        } finally {
+            progressRuns.remove(key);
+        }
+    }
+
+    private void requireProgressText(String value, String field, int maxLength) {
+        if (value == null || value.isBlank()) {
+            throw new AppException(ResponseCode.ILLEGAL_PARAMETER.getCode(), field + "不能为空");
+        }
+        if (value.length() > maxLength) {
+            throw new AppException(ResponseCode.ILLEGAL_PARAMETER.getCode(), field + "超出长度限制");
+        }
+    }
+
+    private Flowable<Event> responseEvents(AiAgentRegisterVO registered, Flowable<Event> events) {
+        String author = registered.getResponseAgentName();
+        return author == null || author.isBlank() ? events
+                : events.filter(event -> author.equals(event.author()) && event.finalResponse());
+    }
+
+    private RunConfig streamRunConfig(AiAgentRegisterVO registered) {
+        // 绘图的状态键必须写入完整 JSON/XML，进度由 NDJSON 提供；不改变 SSH 的逐字 SSE。
+        return registered.getResponseAgentName() == null || registered.getResponseAgentName().isBlank()
+                ? STREAM_RUN_CONFIG : WORKFLOW_RUN_CONFIG;
+    }
+
+    private List<String> collectOutputs(AiAgentRegisterVO registered, Flowable<Event> events) {
+        if (registered.getResponseAgentName() != null && !registered.getResponseAgentName().isBlank()) {
+            return collectDisplayText(responseEvents(registered, events));
+        }
+        // 无新配置的现有 SSH/普通聊天保留原始事件返回行为。
         List<String> outputs = new ArrayList<>();
         events.blockingForEach(event -> outputs.add(event.stringifyContent()));
+        return outputs;
+    }
 
+    private List<String> collectDisplayText(Flowable<Event> events) {
+        List<String> outputs = new ArrayList<>();
+        events.blockingForEach(event -> {
+            if ("user".equals(event.author()) || event.partial().orElse(false)) return;
+            event.content().ifPresent(content -> {
+                String text = content.parts().orElse(List.of()).stream()
+                        .filter(part -> !part.thought().orElse(false))
+                        .map(part -> part.text().orElse(""))
+                        .collect(Collectors.joining());
+                if (!text.isBlank()) outputs.add(text);
+            });
+        });
         return outputs;
     }
 
@@ -176,7 +282,7 @@ public class ChatService implements IChatService {
         Runner runner = aiAgentRegisterVO.getRunner();
 
         Content userMsg = Content.fromParts(Part.fromText(message));
-        return runner.runAsync(userId, sessionId, userMsg, STREAM_RUN_CONFIG);
+        return responseEvents(aiAgentRegisterVO, runner.runAsync(userId, sessionId, userMsg, streamRunConfig(aiAgentRegisterVO)));
     }
 
     @Override
@@ -217,7 +323,7 @@ public class ChatService implements IChatService {
 
         Content userMsg = Content.fromParts(Part.fromText(message));
 
-        return runner.runAsync(userId, sessionId, userMsg, STREAM_RUN_CONFIG);
+        return responseEvents(aiAgentRegisterVO, runner.runAsync(userId, sessionId, userMsg, streamRunConfig(aiAgentRegisterVO)));
     }
 
     /**
@@ -287,10 +393,7 @@ public class ChatService implements IChatService {
 
         Flowable<Event> events = runner.runAsync(chatCommandEntity.getUserId(), chatCommandEntity.getSessionId(), content);
 
-        List<String> outputs = new ArrayList<>();
-        events.blockingForEach(event -> outputs.add(event.stringifyContent()));
-
-        return outputs;
+        return collectOutputs(aiAgentRegisterVO, events);
     }
 
 }

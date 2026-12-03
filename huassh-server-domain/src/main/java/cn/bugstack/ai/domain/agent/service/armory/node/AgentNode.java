@@ -10,10 +10,12 @@ import cn.bugstack.ai.domain.agent.service.armory.matter.patch.MySpringAI;
 import cn.bugstack.ai.domain.agent.service.armory.matter.session.factory.CustomRunnerFactory;
 import cn.bugstack.ai.domain.agent.service.armory.matter.tools.*;
 import cn.bugstack.ai.domain.agent.service.event.AgentEventPublisher;
+import cn.bugstack.ai.domain.agent.service.chat.ChatProgressObserver;
 import cn.bugstack.wrench.design.framework.tree.StrategyHandler;
 import com.google.adk.agents.BaseAgent;
 import com.google.adk.agents.LlmAgent;
 import com.google.adk.tools.FunctionTool;
+import io.reactivex.rxjava3.core.Maybe;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.stereotype.Service;
@@ -82,27 +84,40 @@ public class AgentNode extends AbstractArmorySupport {
                     .instruction(agentConfig.getInstruction())
                     .outputKey(agentConfig.getOutputKey());
 
+            if (aiAgentConfigTableVO.getModule().getRunner().getResponseAgentName() != null) {
+                // 进度只绑定当前 RunConfig；不订阅 SSH 的全局工具事件。
+                builder.beforeAgentCallback(context -> {
+                    ChatProgressObserver.report(context, true);
+                    return Maybe.empty();
+                }).afterAgentCallback(context -> {
+                    ChatProgressObserver.report(context, false);
+                    return Maybe.empty();
+                });
+            }
+
             // 构建 ADK 工具列表 - 注意，这部分也可以提炼到配置文件
             List<Object> adkTools = new ArrayList<>();
 
             // 添加 SSH 执行工具（ADK 原生 FunctionTool）
-            try {
-                log.info("开始创建 SSH 执行工具, sshExecuteAdkTool={}", sshExecuteAdkTool);
-                FunctionTool sshTool = FunctionTool.create(sshExecuteAdkTool, "executeCommand");
-                log.info("FunctionTool 创建成功: name={}, declaration={}",
-                        sshTool.name(),
-                        sshTool.declaration().isPresent() ? sshTool.declaration().get() : "null");
-                adkTools.add(sshTool);
-                log.info("为 Agent [{}] 注册 SSH 执行工具成功", agentConfig.getName());
-            } catch (Exception e) {
-                log.error("创建 SSH ADK 工具失败", e);
+            if (aiAgentConfigTableVO.getModule().isSshToolsEnabled()) {
+                try {
+                    log.info("开始创建 SSH 执行工具, sshExecuteAdkTool={}", sshExecuteAdkTool);
+                    FunctionTool sshTool = FunctionTool.create(sshExecuteAdkTool, "executeCommand");
+                    log.info("FunctionTool 创建成功: name={}, declaration={}",
+                            sshTool.name(),
+                            sshTool.declaration().isPresent() ? sshTool.declaration().get() : "null");
+                    adkTools.add(sshTool);
+                    log.info("为 Agent [{}] 注册 SSH 执行工具成功", agentConfig.getName());
+                } catch (Exception e) {
+                    log.error("创建 SSH ADK 工具失败", e);
+                }
             }
 
             // 注册工具到 Agent
             if (!adkTools.isEmpty()) {
                 log.info("为 Agent [{}] 注册 {} 个工具", agentConfig.getName(), adkTools.size());
                 builder.tools(adkTools);
-            } else {
+            } else if (aiAgentConfigTableVO.getModule().isSshToolsEnabled()) {
                 log.warn("Agent [{}] 没有注册任何工具！", agentConfig.getName());
             }
 

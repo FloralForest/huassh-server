@@ -51,6 +51,9 @@ public class AiAgentConfigTableVO {
 
         private AiApi aiApi;
 
+        /** 绘图关闭 SSH 工具；默认保留现有 SSH Agent 的装配行为。 */
+        private boolean sshToolsEnabled = true;
+
         private ChatModel chatModel;
 
         private List<Agent> agents;
@@ -165,6 +168,10 @@ public class AiAgentConfigTableVO {
         @Data
         public static class Runner {
             private String agentName;
+            /** 只对显式配置的工作流隔离最终答复，不改变旧 Agent 的事件契约。 */
+            private String responseAgentName;
+            /** in-memory 保留完整 XML；未配置仍使用现有 SSH 自定义会话。 */
+            private String sessionMode;
             private List<String> pluginNameList;
         }
     }

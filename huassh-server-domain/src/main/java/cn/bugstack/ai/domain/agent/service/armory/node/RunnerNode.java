@@ -11,8 +11,10 @@ import cn.bugstack.ai.types.enums.ResponseCode;
 import cn.bugstack.ai.types.exception.AppException;
 import cn.bugstack.wrench.design.framework.tree.StrategyHandler;
 import com.google.adk.agents.BaseAgent;
+import com.google.adk.agents.LlmAgent;
 import com.google.adk.plugins.BasePlugin;
 import com.google.adk.runner.Runner;
+import com.google.adk.runner.InMemoryRunner;
 import com.google.common.collect.ImmutableList;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -56,6 +58,7 @@ public class RunnerNode extends AbstractArmorySupport {
                 .agentName(agentName)
                 .agentDesc(agentDesc)
                 .runner(runner)
+                .responseAgentName(aiAgentConfigTableVO.getModule().getRunner().getResponseAgentName())
                 // 透传 Agent 的 API 配置与模型名，供意图识别等旁路能力复用（见 AiAgentRegisterVO）。这样就都统一了，都用一套LLM配置
                 .openAiApi(dynamicContext.getOpenAiApi())
                 .chatModelName(aiAgentConfigTableVO.getModule().getChatModel().getModel())
@@ -78,6 +81,19 @@ public class RunnerNode extends AbstractArmorySupport {
 
         BaseAgent baseAgent = dynamicContext.getAgentGroup().get(agentName);
 
+        if (baseAgent == null) {
+            throw new IllegalArgumentException("Runner 入口智能体不存在：" + agentName);
+        }
+        String responseAgentName = runnerConfig.getResponseAgentName();
+        if (StringUtils.isNotBlank(responseAgentName)
+                && baseAgent.findAgent(responseAgentName).filter(LlmAgent.class::isInstance).isEmpty()) {
+            throw new IllegalArgumentException("最终答复必须为当前工作流内的 LLM 智能体：" + responseAgentName);
+        }
+        String sessionMode = runnerConfig.getSessionMode();
+        if (StringUtils.isNotBlank(sessionMode) && !"in-memory".equals(sessionMode)) {
+            throw new IllegalArgumentException("不支持的 Runner 会话模式");
+        }
+
         List<BasePlugin> plugins;
         List<String> pluginNameList = runnerConfig.getPluginNameList();
         if (null != pluginNameList && !pluginNameList.isEmpty()) {
@@ -90,7 +106,10 @@ public class RunnerNode extends AbstractArmorySupport {
             plugins = ImmutableList.of();
         }
 
-        return customRunnerFactory.create(baseAgent, appName, plugins);
+        // 绘图保存完整 XML；SSH 默认仍走原有会话净化和截断逻辑。
+        return "in-memory".equals(sessionMode)
+                ? new InMemoryRunner(baseAgent, appName, plugins)
+                : customRunnerFactory.create(baseAgent, appName, plugins);
     }
 
     @Override

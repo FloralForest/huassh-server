@@ -4,10 +4,12 @@ import cn.bugstack.ai.domain.agent.model.entity.ChatCommandEntity;
 import cn.bugstack.ai.domain.agent.model.entity.ChatMessageEntity;
 import cn.bugstack.ai.domain.agent.model.entity.ChatSessionEntity;
 import cn.bugstack.ai.domain.agent.model.valobj.AiAgentConfigTableVO;
+import cn.bugstack.ai.domain.agent.service.chat.ChatProgress;
 import com.google.adk.events.Event;
 import io.reactivex.rxjava3.core.Flowable;
 
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * 智能体聊天服务接口
@@ -48,6 +50,10 @@ public interface IChatService {
      * @param message 消息内容
      */
     List<String> handleMessage(String agentId, String userId, String sessionId, String message);
+
+    /** 独立 NDJSON 工作流入口：只发布白名单阶段和最终答复，不携带 SSH 上下文。 */
+    List<String> handleMessageWithProgress(String agentId, String userId, String sessionId, String message,
+                                         Runnable onAccepted, Consumer<ChatProgress> onProgress);
 
     /**
      * 处理消息（流式）
