@@ -4,6 +4,10 @@
 package cn.bugstack.ai.infrastructure.dao.jooq;
 
 
+import cn.bugstack.ai.infrastructure.dao.jooq.tables.ChatMessage;
+import cn.bugstack.ai.infrastructure.dao.jooq.tables.ChatMilestone;
+import cn.bugstack.ai.infrastructure.dao.jooq.tables.ChatSession;
+import cn.bugstack.ai.infrastructure.dao.jooq.tables.LongTermMemory;
 import cn.bugstack.ai.infrastructure.dao.jooq.tables.SshConnection;
 import cn.bugstack.ai.infrastructure.dao.jooq.tables.SshConnectionConfig;
 
@@ -13,6 +17,26 @@ import cn.bugstack.ai.infrastructure.dao.jooq.tables.SshConnectionConfig;
  */
 @SuppressWarnings({ "all", "unchecked", "rawtypes" })
 public class Tables {
+
+    /**
+     * 对话消息
+     */
+    public static final ChatMessage CHAT_MESSAGE = ChatMessage.CHAT_MESSAGE;
+
+    /**
+     * 对话里程碑
+     */
+    public static final ChatMilestone CHAT_MILESTONE = ChatMilestone.CHAT_MILESTONE;
+
+    /**
+     * 对话会话
+     */
+    public static final ChatSession CHAT_SESSION = ChatSession.CHAT_SESSION;
+
+    /**
+     * 长期记忆
+     */
+    public static final LongTermMemory LONG_TERM_MEMORY = LongTermMemory.LONG_TERM_MEMORY;
 
     /**
      * SSH连接配置表

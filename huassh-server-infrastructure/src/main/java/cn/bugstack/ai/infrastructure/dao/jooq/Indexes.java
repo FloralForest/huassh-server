@@ -4,6 +4,10 @@
 package cn.bugstack.ai.infrastructure.dao.jooq;
 
 
+import cn.bugstack.ai.infrastructure.dao.jooq.tables.ChatMessage;
+import cn.bugstack.ai.infrastructure.dao.jooq.tables.ChatMilestone;
+import cn.bugstack.ai.infrastructure.dao.jooq.tables.ChatSession;
+import cn.bugstack.ai.infrastructure.dao.jooq.tables.LongTermMemory;
 import cn.bugstack.ai.infrastructure.dao.jooq.tables.SshConnection;
 
 import org.jooq.Index;
@@ -23,6 +27,10 @@ public class Indexes {
     // -------------------------------------------------------------------------
 
     public static final Index SSH_CONNECTION_IDX_CREATED_AT = Internal.createIndex(DSL.name("idx_created_at"), SshConnection.SSH_CONNECTION, new OrderField[] { SshConnection.SSH_CONNECTION.CREATED_AT }, false);
+    public static final Index CHAT_MESSAGE_IDX_SESSION_TIME = Internal.createIndex(DSL.name("idx_session_time"), ChatMessage.CHAT_MESSAGE, new OrderField[] { ChatMessage.CHAT_MESSAGE.SESSION_ID, ChatMessage.CHAT_MESSAGE.CREATED_AT }, false);
+    public static final Index CHAT_MILESTONE_IDX_SESSION_TIME = Internal.createIndex(DSL.name("idx_session_time"), ChatMilestone.CHAT_MILESTONE, new OrderField[] { ChatMilestone.CHAT_MILESTONE.SESSION_ID, ChatMilestone.CHAT_MILESTONE.CREATED_AT }, false);
     public static final Index SSH_CONNECTION_IDX_STATUS = Internal.createIndex(DSL.name("idx_status"), SshConnection.SSH_CONNECTION, new OrderField[] { SshConnection.SSH_CONNECTION.STATUS }, false);
+    public static final Index CHAT_SESSION_IDX_USER_AGENT = Internal.createIndex(DSL.name("idx_user_agent"), ChatSession.CHAT_SESSION, new OrderField[] { ChatSession.CHAT_SESSION.USER_ID, ChatSession.CHAT_SESSION.AGENT_ID }, false);
     public static final Index SSH_CONNECTION_IDX_USER_ID = Internal.createIndex(DSL.name("idx_user_id"), SshConnection.SSH_CONNECTION, new OrderField[] { SshConnection.SSH_CONNECTION.USER_ID }, false);
+    public static final Index LONG_TERM_MEMORY_IDX_USER_TIME = Internal.createIndex(DSL.name("idx_user_time"), LongTermMemory.LONG_TERM_MEMORY, new OrderField[] { LongTermMemory.LONG_TERM_MEMORY.USER_ID, LongTermMemory.LONG_TERM_MEMORY.UPDATED_AT }, false);
 }

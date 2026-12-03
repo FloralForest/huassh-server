@@ -103,10 +103,10 @@
                             </jdbc>
                             <generator>
                                 <database>
-                                    <!-- 只生成 SSH 连接主表、配置表；不处理其他库或例程。 -->
+                                    <!-- 仅生成已使用的两张连接表和四张聊天/记忆表，不处理其他库或例程。 -->
                                     <name>org.jooq.meta.mysql.MySQLDatabase</name>
                                     <inputSchema>ssh</inputSchema>
-                                    <includes>ssh_connection|ssh_connection_config</includes>
+                                    <includes>ssh_connection|ssh_connection_config|chat_session|chat_message|chat_milestone|long_term_memory</includes>
                                     <includeRoutines>false</includeRoutines>
                                     <includeTriggers>false</includeTriggers>
                                 </database>

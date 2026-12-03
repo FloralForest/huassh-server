@@ -1,6 +1,8 @@
 package cn.bugstack.ai.domain.agent.service;
 
 import cn.bugstack.ai.domain.agent.model.entity.ChatCommandEntity;
+import cn.bugstack.ai.domain.agent.model.entity.ChatMessageEntity;
+import cn.bugstack.ai.domain.agent.model.entity.ChatSessionEntity;
 import cn.bugstack.ai.domain.agent.model.valobj.AiAgentConfigTableVO;
 import com.google.adk.events.Event;
 import io.reactivex.rxjava3.core.Flowable;
@@ -62,6 +64,16 @@ public interface IChatService {
      * @return 事件流
      */
     Flowable<Event> handleMessageStream(String agentId, String userId, String sessionId, String message, String terminalSessionId);
+
+    /**
+     * 查询用户会话列表
+     */
+    List<ChatSessionEntity> querySessionList(String agentId, String userId, int limit);
+
+    /**
+     * 查询会话消息列表
+     */
+    List<ChatMessageEntity> queryMessageList(String sessionId, int limit);
 
     /**
      * 处理消息（流式）

@@ -4,6 +4,10 @@
 package cn.bugstack.ai.infrastructure.dao.jooq;
 
 
+import cn.bugstack.ai.infrastructure.dao.jooq.tables.ChatMessage;
+import cn.bugstack.ai.infrastructure.dao.jooq.tables.ChatMilestone;
+import cn.bugstack.ai.infrastructure.dao.jooq.tables.ChatSession;
+import cn.bugstack.ai.infrastructure.dao.jooq.tables.LongTermMemory;
 import cn.bugstack.ai.infrastructure.dao.jooq.tables.SshConnection;
 import cn.bugstack.ai.infrastructure.dao.jooq.tables.SshConnectionConfig;
 
@@ -27,6 +31,26 @@ public class Ssh extends SchemaImpl {
      * The reference instance of <code>ssh</code>
      */
     public static final Ssh SSH = new Ssh();
+
+    /**
+     * 对话消息
+     */
+    public final ChatMessage CHAT_MESSAGE = ChatMessage.CHAT_MESSAGE;
+
+    /**
+     * 对话里程碑
+     */
+    public final ChatMilestone CHAT_MILESTONE = ChatMilestone.CHAT_MILESTONE;
+
+    /**
+     * 对话会话
+     */
+    public final ChatSession CHAT_SESSION = ChatSession.CHAT_SESSION;
+
+    /**
+     * 长期记忆
+     */
+    public final LongTermMemory LONG_TERM_MEMORY = LongTermMemory.LONG_TERM_MEMORY;
 
     /**
      * SSH连接配置表
@@ -54,6 +78,10 @@ public class Ssh extends SchemaImpl {
     @Override
     public final List<Table<?>> getTables() {
         return Arrays.asList(
+            ChatMessage.CHAT_MESSAGE,
+            ChatMilestone.CHAT_MILESTONE,
+            ChatSession.CHAT_SESSION,
+            LongTermMemory.LONG_TERM_MEMORY,
             SshConnection.SSH_CONNECTION,
             SshConnectionConfig.SSH_CONNECTION_CONFIG
         );

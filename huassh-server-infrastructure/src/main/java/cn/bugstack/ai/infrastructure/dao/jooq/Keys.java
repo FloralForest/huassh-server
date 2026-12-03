@@ -4,8 +4,16 @@
 package cn.bugstack.ai.infrastructure.dao.jooq;
 
 
+import cn.bugstack.ai.infrastructure.dao.jooq.tables.ChatMessage;
+import cn.bugstack.ai.infrastructure.dao.jooq.tables.ChatMilestone;
+import cn.bugstack.ai.infrastructure.dao.jooq.tables.ChatSession;
+import cn.bugstack.ai.infrastructure.dao.jooq.tables.LongTermMemory;
 import cn.bugstack.ai.infrastructure.dao.jooq.tables.SshConnection;
 import cn.bugstack.ai.infrastructure.dao.jooq.tables.SshConnectionConfig;
+import cn.bugstack.ai.infrastructure.dao.jooq.tables.records.ChatMessageRecord;
+import cn.bugstack.ai.infrastructure.dao.jooq.tables.records.ChatMilestoneRecord;
+import cn.bugstack.ai.infrastructure.dao.jooq.tables.records.ChatSessionRecord;
+import cn.bugstack.ai.infrastructure.dao.jooq.tables.records.LongTermMemoryRecord;
 import cn.bugstack.ai.infrastructure.dao.jooq.tables.records.SshConnectionConfigRecord;
 import cn.bugstack.ai.infrastructure.dao.jooq.tables.records.SshConnectionRecord;
 
@@ -25,6 +33,11 @@ public class Keys {
     // UNIQUE and PRIMARY KEY definitions
     // -------------------------------------------------------------------------
 
+    public static final UniqueKey<ChatMessageRecord> KEY_CHAT_MESSAGE_PRIMARY = Internal.createUniqueKey(ChatMessage.CHAT_MESSAGE, DSL.name("KEY_chat_message_PRIMARY"), new TableField[] { ChatMessage.CHAT_MESSAGE.ID }, true);
+    public static final UniqueKey<ChatMilestoneRecord> KEY_CHAT_MILESTONE_PRIMARY = Internal.createUniqueKey(ChatMilestone.CHAT_MILESTONE, DSL.name("KEY_chat_milestone_PRIMARY"), new TableField[] { ChatMilestone.CHAT_MILESTONE.ID }, true);
+    public static final UniqueKey<ChatSessionRecord> KEY_CHAT_SESSION_PRIMARY = Internal.createUniqueKey(ChatSession.CHAT_SESSION, DSL.name("KEY_chat_session_PRIMARY"), new TableField[] { ChatSession.CHAT_SESSION.ID }, true);
+    public static final UniqueKey<LongTermMemoryRecord> KEY_LONG_TERM_MEMORY_PRIMARY = Internal.createUniqueKey(LongTermMemory.LONG_TERM_MEMORY, DSL.name("KEY_long_term_memory_PRIMARY"), new TableField[] { LongTermMemory.LONG_TERM_MEMORY.ID }, true);
+    public static final UniqueKey<LongTermMemoryRecord> KEY_LONG_TERM_MEMORY_UK_USER_TYPE_KEY = Internal.createUniqueKey(LongTermMemory.LONG_TERM_MEMORY, DSL.name("KEY_long_term_memory_uk_user_type_key"), new TableField[] { LongTermMemory.LONG_TERM_MEMORY.USER_ID, LongTermMemory.LONG_TERM_MEMORY.MEMORY_TYPE, LongTermMemory.LONG_TERM_MEMORY.MEMORY_KEY }, true);
     public static final UniqueKey<SshConnectionRecord> KEY_SSH_CONNECTION_PRIMARY = Internal.createUniqueKey(SshConnection.SSH_CONNECTION, DSL.name("KEY_ssh_connection_PRIMARY"), new TableField[] { SshConnection.SSH_CONNECTION.ID }, true);
     public static final UniqueKey<SshConnectionRecord> KEY_SSH_CONNECTION_UK_CONNECTION_ID = Internal.createUniqueKey(SshConnection.SSH_CONNECTION, DSL.name("KEY_ssh_connection_uk_connection_id"), new TableField[] { SshConnection.SSH_CONNECTION.CONNECTION_ID }, true);
     public static final UniqueKey<SshConnectionConfigRecord> KEY_SSH_CONNECTION_CONFIG_PRIMARY = Internal.createUniqueKey(SshConnectionConfig.SSH_CONNECTION_CONFIG, DSL.name("KEY_ssh_connection_config_PRIMARY"), new TableField[] { SshConnectionConfig.SSH_CONNECTION_CONFIG.ID }, true);
