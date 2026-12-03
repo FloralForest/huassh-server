@@ -24,12 +24,6 @@ public class SshTerminalService implements ISshTerminalService {
 
     /** 会话ID -> 终端会话实体 映射 */
     private final Map<String, TerminalSessionEntity> sessionCache = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, OpenLock> openLocks = new ConcurrentHashMap<>();
-
-    private static final class OpenLock {
-        // 持有者和等待者都计数，只在 openLocks.compute 内修改。
-        private int users;
-    }
 
     public SshTerminalService(ISshSessionPort sshSessionService,
                               ITerminalSessionPort terminalSessionService) {
@@ -39,23 +33,6 @@ public class SshTerminalService implements ISshTerminalService {
 
     @Override
     public TerminalSessionEntity openTerminal(String connectionId, int cols, int rows) {
-        OpenLock lock = openLocks.compute(connectionId, (id, existing) -> {
-            OpenLock entry = existing == null ? new OpenLock() : existing;
-            entry.users++;
-            return entry;
-        });
-        try {
-            // 建立 Shell 会阻塞 I/O，不在 Map 的 compute 回调内执行。
-            synchronized (lock) {
-                return replaceTerminal(connectionId, cols, rows);
-            }
-        } finally {
-            // 等最后一个调用者退出再移除，避免同一连接同时持有两把锁。
-            openLocks.computeIfPresent(connectionId, (id, entry) -> --entry.users == 0 ? null : entry);
-        }
-    }
-
-    private TerminalSessionEntity replaceTerminal(String connectionId, int cols, int rows) {
         log.info("打开终端会话 connectionId={} cols={} rows={}", connectionId, cols, rows);
 
         // 1. 检查SSH连接是否已建立
@@ -63,7 +40,7 @@ public class SshTerminalService implements ISshTerminalService {
             throw new IllegalStateException("SSH连接未建立，请先连接");
         }
 
-        // 2. 清理旧会话缓存，基础设施层在创建新 Shell 前关闭旧通道。
+        // 2. 清理同一 connectionId 的旧会话（基础设施层已关闭 channel，这里清理域层缓存）
         sessionCache.entrySet().removeIf(entry -> {
             if (connectionId.equals(entry.getValue().getConnectionId())) {
                 log.info("清理旧终端会话缓存 sessionId={} connectionId={}", entry.getKey(), connectionId);
@@ -75,7 +52,7 @@ public class SshTerminalService implements ISshTerminalService {
         // 3. 通过基础设施层打开终端会话
         String sessionId = terminalSessionService.openTerminal(connectionId, cols, rows);
 
-        // 4. 创建并缓存会话实体
+        // 3. 创建并缓存会话实体
         TerminalSessionEntity entity = TerminalSessionEntity.builder()
                 .sessionId(sessionId)
                 .connectionId(connectionId)
@@ -94,6 +71,8 @@ public class SshTerminalService implements ISshTerminalService {
 
     @Override
     public String executeCommand(String sessionId, String command) {
+        log.debug("执行命令 sessionId={} command={}", sessionId, command);
+
         // 1. 校验会话
         TerminalSessionEntity entity = sessionCache.get(sessionId);
         if (entity == null || !entity.isActive()) {
@@ -146,7 +125,12 @@ public class SshTerminalService implements ISshTerminalService {
 
     @Override
     public boolean sessionExists(String sessionId) {
-        return sessionCache.containsKey(sessionId) && terminalSessionService.sessionExists(sessionId);
+        // 先查域层缓存，再委托基础设施层校验 channel 真实连通性
+        TerminalSessionEntity entity = sessionCache.get(sessionId);
+        if (entity == null || !entity.isActive()) {
+            return false;
+        }
+        return terminalSessionService.sessionExists(sessionId);
     }
 
     @Override

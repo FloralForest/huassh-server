@@ -4,14 +4,15 @@ import cn.bugstack.ai.domain.agent.model.entity.ArmoryCommandEntity;
 import cn.bugstack.ai.domain.agent.model.valobj.AiAgentConfigTableVO;
 import cn.bugstack.ai.domain.agent.model.valobj.AiAgentRegisterVO;
 import cn.bugstack.ai.domain.agent.service.armory.AbstractArmorySupport;
-import cn.bugstack.ai.domain.agent.service.armory.factory.DefaultArmoryFactory;
-import cn.bugstack.ai.domain.agent.service.armory.matter.session.factory.CustomRunnerFactory;
 import cn.bugstack.ai.domain.agent.service.armory.catalog.AgentCatalog;
+import cn.bugstack.ai.domain.agent.service.armory.factory.DefaultArmoryFactory;
+import cn.bugstack.ai.domain.agent.service.armory.matter.patch.MySpringAI;
+import cn.bugstack.ai.domain.agent.service.armory.matter.session.factory.CustomRunnerFactory;
 import cn.bugstack.ai.domain.agent.service.armory.matter.tools.*;
+import cn.bugstack.ai.domain.agent.service.event.AgentEventPublisher;
 import cn.bugstack.wrench.design.framework.tree.StrategyHandler;
-import com.google.adk.agents.LlmAgent;
 import com.google.adk.agents.BaseAgent;
-import com.google.adk.models.springai.SpringAI;
+import com.google.adk.agents.LlmAgent;
 import com.google.adk.tools.FunctionTool;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.model.ChatModel;
@@ -50,6 +51,12 @@ public class AgentNode extends AbstractArmorySupport {
     @Resource
     private PlanValidator planValidator;
 
+    /**
+     * 发布器用于把子 Agent Runner 和 SSH 工具产生的事件转发到父请求 SSE 流。
+     */
+    @Resource
+    private AgentEventPublisher agentEventPublisher;
+
     @Override
     protected AiAgentRegisterVO doApply(ArmoryCommandEntity requestParameter, DefaultArmoryFactory.DynamicContext dynamicContext) throws Exception {
         log.info("Ai Agent 装配操作 - AgentNode");
@@ -58,12 +65,20 @@ public class AgentNode extends AbstractArmorySupport {
 
         AiAgentConfigTableVO aiAgentConfigTableVO = requestParameter.getAiAgentConfigTableVO();
         List<AiAgentConfigTableVO.Module.Agent> agents = aiAgentConfigTableVO.getModule().getAgents();
+        AiAgentConfigTableVO.Module.ChatModel chatModelConfig = aiAgentConfigTableVO.getModule().getChatModel();
 
         for (AiAgentConfigTableVO.Module.Agent agentConfig : agents) {
+            MySpringAI modelAdapter;
+            if (chatModel != null) {
+                modelAdapter = new MySpringAI(chatModel, chatModel, chatModelConfig.getModel());
+            } else {
+                modelAdapter = new MySpringAI(null, chatModelConfig.getModel());
+            }
+
             LlmAgent.Builder builder = LlmAgent.builder()
                     .name(agentConfig.getName())
                     .description(agentConfig.getDescription())
-                    .model(new SpringAI(chatModel))
+                    .model(modelAdapter)
                     .instruction(agentConfig.getInstruction())
                     .outputKey(agentConfig.getOutputKey());
 
@@ -140,13 +155,14 @@ public class AgentNode extends AbstractArmorySupport {
                     throw new IllegalArgumentException(
                             "sub agent not found: " + subAgentName);
                 }
-                adkTools.add(new SubAgentDispatchTool(subAgent, customRunnerFactory));
+                adkTools.add(new SubAgentDispatchTool(subAgent, customRunnerFactory, agentEventPublisher));
             }
 
-            // 批量派发工具：主 Agent 自行拆解任务列表并发派发
+            // 批量派发工具：主 Agent 自行拆解任务列表并发派发 2-11节，agentEventPublisher 推送。前后有好几个地方都要有这个。
             adkTools.add(new BatchSubAgentDispatchTool(
                     agents.stream().map(AiAgentConfigTableVO.Module.Agent::getName).toList(),
-                    dynamicAgentOrchestrator));
+                    dynamicAgentOrchestrator,
+                    agentEventPublisher));
 
             // 动态规划派发工具：由独立规划器 LLM 生成任务计划后派发
             adkTools.add(new DynamicPlanDispatchTool(
@@ -156,13 +172,14 @@ public class AgentNode extends AbstractArmorySupport {
                     planValidator,
                     dynamicContext.getOpenAiApi(),
                     modelName,
-                    agents.stream().map(AiAgentConfigTableVO.Module.Agent::getName).toList()));
+                    agents.stream().map(AiAgentConfigTableVO.Module.Agent::getName).toList(),
+                    agentEventPublisher));
 
             // 和前面node节点里一样，创建智能体
             LlmAgent parentAgent = LlmAgent.builder()
                     .name(agentConfig.getName())
                     .description(agentConfig.getDescription())
-                    .model(new SpringAI(chatModel))
+                    .model(new MySpringAI(chatModel, chatModel, modelName))
                     .instruction(agentConfig.getInstruction())
                     .outputKey(agentConfig.getOutputKey())
                     .tools(adkTools)

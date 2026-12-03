@@ -1,6 +1,6 @@
 package cn.bugstack.ai.domain.ssh.adapter.port;
 
-import cn.bugstack.ai.domain.ssh.model.entity.SshConnectionConfigEntity;
+import java.util.Set;
 
 /**
  * SSH 会话服务接口
@@ -22,10 +22,6 @@ public interface ISshSessionPort {
     boolean connect(String connectionId, String host, int port, String username,
                     String password, String privateKey);
 
-    /** 建立带高级参数的服务端会话；不自动执行保存的启动命令。 */
-    boolean connect(String connectionId, String host, int port, String username,
-                    String password, String privateKey, SshConnectionConfigEntity config);
-
     /**
      * 断开 SSH 连接
      *
@@ -40,4 +36,12 @@ public interface ISshSessionPort {
      * @return 是否已连接
      */
     boolean isConnected(String connectionId);
+
+    /**
+     * 获取当前内存中所有已注册的连接ID（用于连接监测器遍历探活）。
+     * 返回的集合是当前快照，可能包含已实际断开但尚未清理的连接。
+     *
+     * @return 连接ID集合
+     */
+    Set<String> getActiveConnectionIds();
 }

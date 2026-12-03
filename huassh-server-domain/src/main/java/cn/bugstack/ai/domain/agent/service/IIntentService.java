@@ -54,6 +54,11 @@ public interface IIntentService {
     TaskStateVO getTaskState(String sessionId);
 
     /**
+     * 获取最近一次完整意图识别结果，用于结构化 Prompt 提示；无历史时返回 null。
+     */
+    IntentResultVO getLastIntentResult(String sessionId);
+
+    /**
      * 更新当前会话的任务态
      */
     void updateTaskState(String sessionId, TaskStateVO taskState);

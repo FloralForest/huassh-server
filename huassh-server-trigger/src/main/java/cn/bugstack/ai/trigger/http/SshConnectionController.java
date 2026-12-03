@@ -9,237 +9,306 @@ import cn.bugstack.ai.domain.ssh.model.valobj.AuthTypeEnum;
 import cn.bugstack.ai.domain.ssh.model.valobj.ConnectionStatusEnum;
 import cn.bugstack.ai.domain.ssh.service.ISshConnectionService;
 import cn.bugstack.ai.types.enums.ResponseCode;
-import jakarta.servlet.http.HttpServletRequest;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.annotation.Profile;
-import org.springframework.http.HttpStatus;
-import org.springframework.web.bind.annotation.CrossOrigin;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.ModelAttribute;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.bind.annotation.*;
 
-import java.net.InetAddress;
-import java.net.UnknownHostException;
+import javax.annotation.Resource;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
-import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
-/** SSH 连接管理：当前仅供本机开发工作台使用。 */
+/**
+ * SSH连接管理 HTTP控制器
+ */
 @Slf4j
 @RestController
-@Profile("dev")
-@RequiredArgsConstructor
 @RequestMapping("/api/v1/ssh")
-@CrossOrigin(originPatterns = {"http://localhost:[*]", "http://127.0.0.1:[*]", "http://[::1]:[*]",
-        "http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"})
+@CrossOrigin(origins = "*")
 public class SshConnectionController implements cn.bugstack.ai.api.ISshConnectionService {
-    // 接口还没有登录态；不能把客户端提交的 userId 当作身份凭据。
+
+    // 现有 HTTP 接口未携带用户身份，沿用本机工作台的默认用户。
     private static final String LOCAL_USER = "default";
-    private final ISshConnectionService sshConnectionDomainService;
+    private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
-    @ModelAttribute
-    void requireLoopback(HttpServletRequest request) {
-        // 这些接口尚无登录鉴权；即使有人改了绑定地址，也不接受直接的远端请求。
+    @Resource
+    private ISshConnectionService sshConnectionDomainService;
+
+    @RequestMapping(value = "create_connection", method = RequestMethod.POST)
+    @Override
+    public Response<SshConnectionResponseDTO> createConnection(@RequestBody SshConnectionRequestDTO requestDTO) {
         try {
-            if (InetAddress.getByName(request.getRemoteAddr()).isLoopbackAddress()) return;
-        } catch (UnknownHostException ignored) {
-            // 无效地址按非本机处理。
+            log.info("创建SSH连接 name={} host={}", requestDTO.getConnectionName(), requestDTO.getHost());
+
+            SshConnectionEntity entity = toEntity(requestDTO);
+            SshConnectionConfigEntity configEntity = toConfigEntity(requestDTO);
+
+            sshConnectionDomainService.createConnection(entity, configEntity);
+
+            return Response.<SshConnectionResponseDTO>builder()
+                    .code(ResponseCode.SUCCESS.getCode())
+                    .info(ResponseCode.SUCCESS.getInfo())
+                    .data(toResponseDTO(entity))
+                    .build();
+        } catch (IllegalArgumentException e) {
+            log.warn("创建SSH连接参数错误: {}", e.getMessage());
+            return Response.<SshConnectionResponseDTO>builder()
+                    .code(ResponseCode.ILLEGAL_PARAMETER.getCode())
+                    .info(e.getMessage())
+                    .build();
+        } catch (Exception e) {
+            log.error("创建SSH连接失败", e);
+            return Response.<SshConnectionResponseDTO>builder()
+                    .code(ResponseCode.UN_ERROR.getCode())
+                    .info(ResponseCode.UN_ERROR.getInfo())
+                    .build();
         }
-        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "SSH 管理仅允许本机访问。");
     }
 
-    @PostMapping("/create_connection")
+    @RequestMapping(value = "update_connection", method = RequestMethod.POST)
     @Override
-    public Response<SshConnectionResponseDTO> createConnection(@RequestBody SshConnectionRequestDTO request) {
-        return handle("创建连接失败，请检查服务日志及 SSH 加密密钥配置。", () -> {
-            SshConnectionEntity entity = toEntity(request);
-            sshConnectionDomainService.createConnection(entity, toConfig(request, null));
-            return detail(entity.getConnectionId());
-        });
+    public Response<SshConnectionResponseDTO> updateConnection(@RequestBody SshConnectionRequestDTO requestDTO) {
+        try {
+            log.info("更新SSH连接 connectionId={}", requestDTO.getConnectionId());
+
+            SshConnectionEntity entity = toEntity(requestDTO);
+            SshConnectionConfigEntity configEntity = toConfigEntity(requestDTO);
+
+            sshConnectionDomainService.updateConnection(entity, configEntity);
+
+            // 查询更新后的完整数据返回
+            SshConnectionEntity updated = sshConnectionDomainService.getConnection(entity.getUserId(), entity.getConnectionId());
+
+            return Response.<SshConnectionResponseDTO>builder()
+                    .code(ResponseCode.SUCCESS.getCode())
+                    .info(ResponseCode.SUCCESS.getInfo())
+                    .data(toResponseDTO(updated))
+                    .build();
+        } catch (IllegalArgumentException e) {
+            log.warn("更新SSH连接参数错误: {}", e.getMessage());
+            return Response.<SshConnectionResponseDTO>builder()
+                    .code(ResponseCode.ILLEGAL_PARAMETER.getCode())
+                    .info(e.getMessage())
+                    .build();
+        } catch (Exception e) {
+            log.error("更新SSH连接失败 connectionId={}", requestDTO.getConnectionId(), e);
+            return Response.<SshConnectionResponseDTO>builder()
+                    .code(ResponseCode.UN_ERROR.getCode())
+                    .info(ResponseCode.UN_ERROR.getInfo())
+                    .build();
+        }
     }
 
-    @PostMapping("/update_connection")
-    @Override
-    public Response<SshConnectionResponseDTO> updateConnection(@RequestBody SshConnectionRequestDTO request) {
-        return handle("更新连接失败，请检查服务日志及 SSH 加密密钥配置。", () -> {
-            SshConnectionEntity entity = toEntity(request);
-            var existing = requireConnection(entity.getConnectionId());
-            if (entity.getAuthType() != existing.getAuthType()
-                    && !hasCredential(entity.getAuthType() == AuthTypeEnum.PASSWORD ? entity.getPassword() : entity.getPrivateKey())) {
-                throw new IllegalArgumentException("切换认证方式时，请填写新的凭据。");
-            }
-            var config = sshConnectionDomainService.getConnectionConfig(LOCAL_USER, entity.getConnectionId());
-            sshConnectionDomainService.updateConnection(entity, toConfig(request, config));
-            return detail(entity.getConnectionId());
-        });
-    }
-
-    @PostMapping("/delete_connection")
+    @RequestMapping(value = "delete_connection", method = RequestMethod.POST)
     @Override
     public Response<Void> deleteConnection(@RequestParam("connectionId") String connectionId) {
-        return handle("删除连接失败，请检查服务日志。", () -> {
-            requireConnection(connectionId);
+        try {
+            log.info("删除SSH连接 connectionId={}", connectionId);
             sshConnectionDomainService.deleteConnection(LOCAL_USER, connectionId);
-            return null;
-        });
+
+            return Response.<Void>builder()
+                    .code(ResponseCode.SUCCESS.getCode())
+                    .info(ResponseCode.SUCCESS.getInfo())
+                    .build();
+        } catch (IllegalArgumentException e) {
+            log.warn("删除SSH连接参数错误: {}", e.getMessage());
+            return Response.<Void>builder()
+                    .code(ResponseCode.ILLEGAL_PARAMETER.getCode())
+                    .info(e.getMessage())
+                    .build();
+        } catch (Exception e) {
+            log.error("删除SSH连接失败 connectionId={}", connectionId, e);
+            return Response.<Void>builder()
+                    .code(ResponseCode.UN_ERROR.getCode())
+                    .info(ResponseCode.UN_ERROR.getInfo())
+                    .build();
+        }
     }
 
-    @GetMapping("/get_connection")
+    @RequestMapping(value = "get_connection", method = RequestMethod.GET)
     @Override
     public Response<SshConnectionResponseDTO> getConnection(@RequestParam("connectionId") String connectionId) {
-        return handle("查询连接失败，请检查服务日志。", () -> detail(connectionId));
+        try {
+            log.info("查询SSH连接 connectionId={}", connectionId);
+            SshConnectionEntity entity = sshConnectionDomainService.getConnection(LOCAL_USER, connectionId);
+
+            if (entity == null) {
+                return Response.<SshConnectionResponseDTO>builder()
+                        .code(ResponseCode.ILLEGAL_PARAMETER.getCode())
+                        .info("连接不存在")
+                        .build();
+            }
+
+            return Response.<SshConnectionResponseDTO>builder()
+                    .code(ResponseCode.SUCCESS.getCode())
+                    .info(ResponseCode.SUCCESS.getInfo())
+                    .data(toResponseDTO(entity))
+                    .build();
+        } catch (Exception e) {
+            log.error("查询SSH连接失败 connectionId={}", connectionId, e);
+            return Response.<SshConnectionResponseDTO>builder()
+                    .code(ResponseCode.UN_ERROR.getCode())
+                    .info(ResponseCode.UN_ERROR.getInfo())
+                    .build();
+        }
     }
 
-    @GetMapping("/connection_list")
+    @RequestMapping(value = "connection_list", method = RequestMethod.GET)
     @Override
-    public Response<List<SshConnectionResponseDTO>> getConnectionList(
-            @RequestParam(value = "userId", defaultValue = LOCAL_USER) String userId) {
-        return handle("加载连接列表失败，请检查服务日志和 MySQL 配置。", () -> {
-            checkLocalUser(userId);
-            return sshConnectionDomainService.getConnectionList(LOCAL_USER).stream().map(this::summary).toList();
-        });
+    public Response<List<SshConnectionResponseDTO>> getConnectionList(@RequestParam(value = "userId", defaultValue = "default") String userId) {
+        try {
+            log.info("查询SSH连接列表 userId={}", userId);
+            List<SshConnectionEntity> entities = sshConnectionDomainService.getConnectionList(userId);
+
+            // 同步实际的连接状态
+            List<SshConnectionResponseDTO> dtoList = entities.stream()
+                    .map(entity -> {
+                        // 检查实际的 SSH 连接状态
+                        boolean actuallyConnected = sshConnectionDomainService.isConnected(userId, entity.getConnectionId());
+                        if (actuallyConnected && entity.getStatus() != ConnectionStatusEnum.CONNECTED) {
+                            entity.setStatus(ConnectionStatusEnum.CONNECTED);
+                        } else if (!actuallyConnected && entity.getStatus() == ConnectionStatusEnum.CONNECTED) {
+                            entity.setStatus(ConnectionStatusEnum.DISCONNECTED);
+                        }
+                        return toResponseDTO(entity);
+                    })
+                    .collect(Collectors.toList());
+
+            return Response.<List<SshConnectionResponseDTO>>builder()
+                    .code(ResponseCode.SUCCESS.getCode())
+                    .info(ResponseCode.SUCCESS.getInfo())
+                    .data(dtoList)
+                    .build();
+        } catch (Exception e) {
+            log.error("查询SSH连接列表失败 userId={}", userId, e);
+            return Response.<List<SshConnectionResponseDTO>>builder()
+                    .code(ResponseCode.UN_ERROR.getCode())
+                    .info(ResponseCode.UN_ERROR.getInfo())
+                    .build();
+        }
     }
 
-    @PostMapping("/connect")
+    @RequestMapping(value = "connect", method = RequestMethod.POST)
     @Override
     public Response<Void> connect(@RequestParam("connectionId") String connectionId) {
-        return handleResponse("连接失败，请检查服务日志及 SSH 加密密钥配置。", () -> {
-            validateId(connectionId);
-            if (!sshConnectionDomainService.connect(LOCAL_USER, connectionId)) {
-                return failure(ResponseCode.UN_ERROR, "连接失败，请检查主机、端口、认证信息及主机密钥。");
+        try {
+            log.info("建立SSH连接 connectionId={}", connectionId);
+            boolean success = sshConnectionDomainService.connect(LOCAL_USER, connectionId);
+
+            if (success) {
+                return Response.<Void>builder()
+                        .code(ResponseCode.SUCCESS.getCode())
+                        .info("连接成功")
+                        .build();
+            } else {
+                return Response.<Void>builder()
+                        .code(ResponseCode.UN_ERROR.getCode())
+                        .info("连接失败，请检查主机地址、端口和认证信息")
+                        .build();
             }
-            return success(null);
-        });
+        } catch (IllegalArgumentException e) {
+            log.warn("建立SSH连接参数错误: {}", e.getMessage());
+            return Response.<Void>builder()
+                    .code(ResponseCode.ILLEGAL_PARAMETER.getCode())
+                    .info(e.getMessage())
+                    .build();
+        } catch (Exception e) {
+            log.error("建立SSH连接失败 connectionId={}", connectionId, e);
+            return Response.<Void>builder()
+                    .code(ResponseCode.UN_ERROR.getCode())
+                    .info("连接失败: " + e.getMessage())
+                    .build();
+        }
     }
 
-    @PostMapping("/disconnect")
+    @RequestMapping(value = "disconnect", method = RequestMethod.POST)
     @Override
     public Response<Void> disconnect(@RequestParam("connectionId") String connectionId) {
-        return handle("断开连接失败，请检查服务日志。", () -> {
-            requireConnection(connectionId);
+        try {
+            log.info("断开SSH连接 connectionId={}", connectionId);
             sshConnectionDomainService.disconnect(LOCAL_USER, connectionId);
-            return null;
-        });
-    }
 
-    private SshConnectionEntity requireConnection(String connectionId) {
-        validateId(connectionId);
-        var entity = sshConnectionDomainService.getConnection(LOCAL_USER, connectionId);
-        if (entity == null) throw new IllegalArgumentException("连接不存在。");
-        return entity;
-    }
-
-    private SshConnectionResponseDTO detail(String connectionId) {
-        var dto = summary(requireConnection(connectionId));
-        var config = sshConnectionDomainService.getConnectionConfig(LOCAL_USER, connectionId);
-        if (config != null) {
-            dto.setConnectTimeout(config.getConnectTimeout());
-            dto.setKeepaliveInterval(config.getKeepaliveInterval());
-            dto.setStartupCommand(config.getStartupCommand());
-            dto.setCompression(config.getCompression());
-            dto.setStrictHostKeyCheck(config.getStrictHostKeyCheck());
+            return Response.<Void>builder()
+                    .code(ResponseCode.SUCCESS.getCode())
+                    .info("已断开连接")
+                    .build();
+        } catch (Exception e) {
+            log.error("断开SSH连接失败 connectionId={}", connectionId, e);
+            return Response.<Void>builder()
+                    .code(ResponseCode.UN_ERROR.getCode())
+                    .info("断开连接失败: " + e.getMessage())
+                    .build();
         }
-        return dto;
     }
 
-    private SshConnectionResponseDTO summary(SshConnectionEntity entity) {
-        var status = entity.getStatus();
-        if (status == ConnectionStatusEnum.CONNECTED
-                && !sshConnectionDomainService.isConnected(LOCAL_USER, entity.getConnectionId())) {
-            status = ConnectionStatusEnum.DISCONNECTED;
+    /**
+     * 检查 SSH 连接真实状态（探活并纠正 DB 状态）
+     * <p>
+     * 供前端心跳/重连前主动调用，返回纠正后的最新状态码：
+     * 0-未连接, 1-已连接, 2-连接中, 3-连接失败。
+     *
+     * @param connectionId 连接ID
+     * @return 连接状态码（data 为 Integer）
+     */
+    @RequestMapping(value = "check_connection", method = RequestMethod.GET)
+    public Response<Integer> checkConnection(@RequestParam("connectionId") String connectionId) {
+        try {
+            ConnectionStatusEnum status = sshConnectionDomainService.checkAndRefreshStatus(LOCAL_USER, connectionId);
+            return Response.<Integer>builder()
+                    .code(ResponseCode.SUCCESS.getCode())
+                    .info(ResponseCode.SUCCESS.getInfo())
+                    .data(status.getCode())
+                    .build();
+        } catch (Exception e) {
+            log.error("检查SSH连接状态失败 connectionId={}", connectionId, e);
+            return Response.<Integer>builder()
+                    .code(ResponseCode.UN_ERROR.getCode())
+                    .info("检查连接状态失败: " + e.getMessage())
+                    .data(ConnectionStatusEnum.DISCONNECTED.getCode())
+                    .build();
         }
-        // 只返回界面所需字段，不返回凭据、加密信息或 known_hosts。
+    }
+
+    // ========== DTO <-> Entity 转换 ==========
+
+    private SshConnectionEntity toEntity(SshConnectionRequestDTO dto) {
+        return SshConnectionEntity.builder()
+                .connectionId(dto.getConnectionId())
+                .connectionName(dto.getConnectionName())
+                .host(dto.getHost())
+                .port(dto.getPort())
+                .username(dto.getUsername())
+                .authType(dto.getAuthType() != null ? AuthTypeEnum.fromCode(dto.getAuthType()) : AuthTypeEnum.PASSWORD)
+                .password(dto.getPassword())
+                .privateKey(dto.getPrivateKey())
+                .userId(dto.getUserId())
+                .build();
+    }
+
+    private SshConnectionConfigEntity toConfigEntity(SshConnectionRequestDTO dto) {
+        return SshConnectionConfigEntity.builder()
+                .connectTimeout(dto.getConnectTimeout())
+                .keepaliveInterval(dto.getKeepaliveInterval())
+                .startupCommand(dto.getStartupCommand())
+                .compression(dto.getCompression())
+                .strictHostKeyCheck(dto.getStrictHostKeyCheck())
+                .build();
+    }
+
+    private SshConnectionResponseDTO toResponseDTO(SshConnectionEntity entity) {
+        // 补齐 wali 的响应元数据，密码和私钥仍不进入响应 DTO。
         return SshConnectionResponseDTO.builder()
                 .connectionId(entity.getConnectionId())
                 .connectionName(entity.getConnectionName())
                 .host(entity.getHost())
                 .port(entity.getPort())
                 .username(entity.getUsername())
-                .authType(entity.getAuthType().getCode())
-                .status(status.getCode())
+                .authType(entity.getAuthType() != null ? entity.getAuthType().getCode() : null)
+                .status(entity.getStatus() != null ? entity.getStatus().getCode() : null)
+                .encrypted(entity.getEncrypted())
+                .userId(entity.getUserId())
+                .createdAt(entity.getCreatedAt() != null ? entity.getCreatedAt().format(FMT) : null)
+                .updatedAt(entity.getUpdatedAt() != null ? entity.getUpdatedAt().format(FMT) : null)
                 .build();
     }
 
-    private SshConnectionEntity toEntity(SshConnectionRequestDTO request) {
-        checkLocalUser(request.getUserId());
-        if (request.getAuthType() != null && request.getAuthType() != 1 && request.getAuthType() != 2) {
-            throw new IllegalArgumentException("认证方式无效。");
-        }
-        var auth = request.getAuthType() == null ? AuthTypeEnum.PASSWORD : AuthTypeEnum.fromCode(request.getAuthType());
-        return SshConnectionEntity.builder()
-                .connectionId(request.getConnectionId())
-                .connectionName(request.getConnectionName())
-                .host(request.getHost())
-                .port(request.getPort())
-                .username(request.getUsername())
-                .authType(auth)
-                .password(auth == AuthTypeEnum.PASSWORD ? request.getPassword() : null)
-                .privateKey(auth == AuthTypeEnum.PRIVATE_KEY ? request.getPrivateKey() : null)
-                .userId(LOCAL_USER)
-                .build();
-    }
-
-    private SshConnectionConfigEntity toConfig(SshConnectionRequestDTO request, SshConnectionConfigEntity existing) {
-        if (request.getConnectTimeout() != null && (request.getConnectTimeout() < 1 || request.getConnectTimeout() > 60)) {
-            throw new IllegalArgumentException("连接超时须在 1 到 60 秒之间。");
-        }
-        if (request.getKeepaliveInterval() != null && (request.getKeepaliveInterval() < 0 || request.getKeepaliveInterval() > 3600)) {
-            throw new IllegalArgumentException("保活间隔须在 0 到 3600 秒之间。");
-        }
-        if (request.getStartupCommand() != null && request.getStartupCommand().length() > 512) {
-            throw new IllegalArgumentException("启动命令最多 512 个字符。");
-        }
-        // 更新按已传字段覆盖，避免一次基本信息编辑清空高级设置或主机信任记录。
-        var config = existing == null ? new SshConnectionConfigEntity() : existing;
-        if (request.getConnectTimeout() != null) config.setConnectTimeout(request.getConnectTimeout());
-        if (request.getKeepaliveInterval() != null) config.setKeepaliveInterval(request.getKeepaliveInterval());
-        if (request.getStartupCommand() != null) config.setStartupCommand(request.getStartupCommand());
-        if (request.getCompression() != null) config.setCompression(request.getCompression());
-        if (request.getStrictHostKeyCheck() != null) config.setStrictHostKeyCheck(request.getStrictHostKeyCheck());
-        return config;
-    }
-
-    private static boolean hasCredential(String credential) {
-        return credential != null && !credential.isEmpty();
-    }
-
-    private static void checkLocalUser(String userId) {
-        if (userId != null && !userId.isBlank() && !LOCAL_USER.equals(userId)) {
-            throw new IllegalArgumentException("当前接口仅支持本机默认用户。");
-        }
-    }
-
-    private static void validateId(String id) {
-        if (id == null || id.isBlank() || id.length() > 64) {
-            throw new IllegalArgumentException("连接 ID 无效。");
-        }
-    }
-
-    private <T> Response<T> handle(String message, Supplier<T> action) {
-        return handleResponse(message, () -> success(action.get()));
-    }
-
-    private <T> Response<T> handleResponse(String message, Supplier<Response<T>> action) {
-        try {
-            return action.get();
-        } catch (IllegalArgumentException ex) {
-            return failure(ResponseCode.ILLEGAL_PARAMETER, ex.getMessage());
-        } catch (Exception ex) {
-            log.error(message, ex);
-            return failure(ResponseCode.UN_ERROR, message);
-        }
-    }
-
-    private static <T> Response<T> success(T data) {
-        return Response.<T>builder().code(ResponseCode.SUCCESS.getCode()).info(ResponseCode.SUCCESS.getInfo()).data(data).build();
-    }
-
-    private static <T> Response<T> failure(ResponseCode code, String info) {
-        return Response.<T>builder().code(code.getCode()).info(info).build();
-    }
 }

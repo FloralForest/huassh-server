@@ -8,23 +8,25 @@ import cn.bugstack.ai.domain.ssh.model.valobj.AuthTypeEnum;
 import cn.bugstack.ai.domain.ssh.model.valobj.ConnectionStatusEnum;
 import cn.bugstack.ai.domain.ssh.service.ISshConnectionService;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * SSH连接领域服务实现
  */
 @Slf4j
 @Service
-@Profile("dev")
 public class SshConnectionService implements ISshConnectionService {
 
     private final ISshConnectionRepository repository;
     private final ISshSessionPort sshSessionService;
+
+    /** 记录经本服务建立的连接归属，供仅持有 connectionId 的定时监测器查询。 */
+    private final Map<String, String> connectionOwners = new ConcurrentHashMap<>();
 
     public SshConnectionService(ISshConnectionRepository repository, ISshSessionPort sshSessionService) {
         this.repository = repository;
@@ -32,13 +34,13 @@ public class SshConnectionService implements ISshConnectionService {
     }
 
     @Override
-    @Transactional // 主表和高级配置必须一起成功或一起回滚。
     public void createConnection(SshConnectionEntity entity, SshConnectionConfigEntity configEntity) {
+        // 端口缺省值必须在实体校验之前补齐。
         if (entity.getPort() == null) {
             entity.setPort(22);
         }
+        // 1. 校验必填字段
         entity.validate();
-        requireUserId(entity.getUserId());
 
         // 2. 生成连接ID
         if (entity.getConnectionId() == null || entity.getConnectionId().isBlank()) {
@@ -47,6 +49,12 @@ public class SshConnectionService implements ISshConnectionService {
 
         // 3. 设置默认值
         entity.setStatus(ConnectionStatusEnum.DISCONNECTED);
+        if (entity.getEncrypted() == null) {
+            entity.setEncrypted(1);
+        }
+        if (entity.getUserId() == null || entity.getUserId().isBlank()) {
+            entity.setUserId("default");
+        }
 
         // 4. 保存连接
         repository.saveConnection(entity);
@@ -54,6 +62,7 @@ public class SshConnectionService implements ISshConnectionService {
         // 5. 保存高级配置
         if (configEntity != null) {
             configEntity.setConnectionId(entity.getConnectionId());
+            configEntity.withDefaults();
             repository.saveConnectionConfig(entity.getUserId(), configEntity);
         }
 
@@ -61,21 +70,29 @@ public class SshConnectionService implements ISshConnectionService {
     }
 
     @Override
-    @Transactional
     public void updateConnection(SshConnectionEntity entity, SshConnectionConfigEntity configEntity) {
+        // 1. 校验必填字段
         entity.validate();
-        String userId = requireUserId(entity.getUserId());
-        if (repository.queryConnectionById(userId, entity.getConnectionId()) == null) {
+
+        if (entity.getUserId() == null || entity.getUserId().isBlank()) {
+            entity.setUserId("default");
+        }
+
+        // 2. 检查连接是否存在，并获取原有数据
+        SshConnectionEntity existing = repository.queryConnectionById(entity.getUserId(), entity.getConnectionId());
+        if (existing == null) {
             throw new IllegalArgumentException("连接不存在");
         }
 
-        // 未提供的凭据由仓储保留，不读取原密码或私钥。
+        // 普通详情不读取凭据；未传密码或私钥时，由仓储保留原值。
+
+        // 4. 更新连接
         repository.updateConnection(entity);
 
         // 5. 更新高级配置
         if (configEntity != null) {
             configEntity.setConnectionId(entity.getConnectionId());
-            repository.saveConnectionConfig(userId, configEntity);
+            repository.saveConnectionConfig(entity.getUserId(), configEntity);
         }
 
         log.info("SSH连接更新成功 connectionId={}", entity.getConnectionId());
@@ -87,8 +104,8 @@ public class SshConnectionService implements ISshConnectionService {
             throw new IllegalArgumentException("连接ID不能为空");
         }
         if (repository.deleteConnection(requireUserId(userId), connectionId)) {
-            // 删除后已经查不到该连接，必须在此释放对应会话。
             sshSessionService.disconnect(connectionId);
+            connectionOwners.remove(connectionId, userId);
             log.info("SSH连接删除成功 connectionId={}", connectionId);
         }
     }
@@ -110,40 +127,83 @@ public class SshConnectionService implements ISshConnectionService {
 
     @Override
     public boolean connect(String userId, String connectionId) {
-        // 1. 查询连接信息
+        // 只有建立连接时才读取认证凭据，普通详情查询不会返回密码或私钥。
         SshConnectionEntity entity = repository.queryConnectionForAuth(requireUserId(userId), connectionId);
         if (entity == null) {
             throw new IllegalArgumentException("连接不存在");
         }
 
         // 2. 建立 SSH 连接
-        boolean usePrivateKey = entity.getAuthType() == AuthTypeEnum.PRIVATE_KEY;
-        String password = usePrivateKey ? null : entity.getPassword();
-        String privateKey = usePrivateKey ? entity.getPrivateKey() : null;
-        var config = repository.queryConnectionConfigById(userId, connectionId);
-        boolean success = config == null
-                ? sshSessionService.connect(connectionId, entity.getHost(), entity.getPort(), entity.getUsername(), password, privateKey)
-                : sshSessionService.connect(connectionId, entity.getHost(), entity.getPort(), entity.getUsername(), password, privateKey, config);
+        boolean success = sshSessionService.connect(
+                connectionId,
+                entity.getHost(),
+                entity.getPort(),
+                entity.getUsername(),
+                entity.getAuthType() == AuthTypeEnum.PRIVATE_KEY ? null : entity.getPassword(),
+                entity.getAuthType() == AuthTypeEnum.PRIVATE_KEY ? entity.getPrivateKey() : null
+        );
 
         // 3. 更新连接状态
         repository.updateConnectionStatus(userId, connectionId,
                 success ? ConnectionStatusEnum.CONNECTED : ConnectionStatusEnum.FAILED);
+        if (success) {
+            connectionOwners.put(connectionId, userId);
+        } else {
+            connectionOwners.remove(connectionId, userId);
+        }
 
         return success;
     }
 
     @Override
     public void disconnect(String userId, String connectionId) {
-        // 必须先核对归属，才能操作以 connectionId 标识的 SSH 会话。
+        // 先核对归属，再操作只按 connectionId 标识的底层会话。
         if (getConnection(userId, connectionId) != null) {
             sshSessionService.disconnect(connectionId);
             repository.updateConnectionStatus(userId, connectionId, ConnectionStatusEnum.DISCONNECTED);
+            connectionOwners.remove(connectionId, userId);
         }
     }
 
     @Override
     public boolean isConnected(String userId, String connectionId) {
         return getConnection(userId, connectionId) != null && sshSessionService.isConnected(connectionId);
+    }
+
+    @Override
+    public ConnectionStatusEnum checkAndRefreshStatus(String connectionId) {
+        String userId = connectionOwners.get(connectionId);
+        if (userId == null) {
+            // 手工测试可能直接创建底层会话；没有归属时只探活，不猜测用户更新数据库。
+            if (sshSessionService.isConnected(connectionId)) {
+                return ConnectionStatusEnum.CONNECTED;
+            }
+            sshSessionService.disconnect(connectionId);
+            return ConnectionStatusEnum.DISCONNECTED;
+        }
+        return checkAndRefreshStatus(userId, connectionId);
+    }
+
+    @Override
+    public ConnectionStatusEnum checkAndRefreshStatus(String userId, String connectionId) {
+        SshConnectionEntity entity = repository.queryConnectionById(requireUserId(userId), connectionId);
+        if (entity == null) {
+            return ConnectionStatusEnum.DISCONNECTED;
+        }
+
+        boolean actuallyConnected = sshSessionService.isConnected(connectionId);
+
+        // 实际已断开：纠正 DB 状态并清理残留 Session 引用
+        if (!actuallyConnected && entity.getStatus() == ConnectionStatusEnum.CONNECTED) {
+            log.warn("SSH连接已断开（监测发现），纠正状态 connectionId={}", connectionId);
+            sshSessionService.disconnect(connectionId); // 清理 sessions map 中的残留引用
+            entity.setStatus(ConnectionStatusEnum.DISCONNECTED);
+            // 探活只更新状态，不改写连接配置或认证凭据。
+            repository.updateConnectionStatus(userId, connectionId, ConnectionStatusEnum.DISCONNECTED);
+            connectionOwners.remove(connectionId, userId);
+        }
+
+        return entity.getStatus();
     }
 
     private static String requireUserId(String userId) {

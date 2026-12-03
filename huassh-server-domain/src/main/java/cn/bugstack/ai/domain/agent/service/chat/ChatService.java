@@ -10,9 +10,11 @@ import cn.bugstack.ai.domain.agent.model.valobj.properties.AiAgentAutoConfigProp
 import cn.bugstack.ai.domain.agent.model.valobj.dynamic.AgentExecutionContext;
 import cn.bugstack.ai.domain.agent.service.IChatService;
 import cn.bugstack.ai.domain.agent.service.armory.factory.DefaultArmoryFactory;
+import cn.bugstack.ai.domain.agent.service.armory.matter.tools.SshSessionContextRegistry;
 import cn.bugstack.ai.domain.agent.service.armory.matter.tools.SshExecuteAdkTool;
 import cn.bugstack.ai.types.enums.ResponseCode;
 import cn.bugstack.ai.types.exception.AppException;
+import com.google.adk.agents.RunConfig;
 import com.google.adk.events.Event;
 import com.google.adk.runner.Runner;
 import com.google.adk.sessions.Session;
@@ -33,6 +35,11 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 public class ChatService implements IChatService {
 
+    private static final RunConfig STREAM_RUN_CONFIG = RunConfig.builder()
+            .streamingMode(RunConfig.StreamingMode.SSE)
+            .autoCreateSession(true)
+            .build();
+
     @Resource
     private DefaultArmoryFactory defaultArmoryFactory;
 
@@ -43,7 +50,10 @@ public class ChatService implements IChatService {
     private IChatHistoryRepository chatHistoryRepository;
 
     private final Map<String, String> userSessions = new ConcurrentHashMap<>();
-    /** 业务会话 ID -> SSH 终端会话 ID 绑定关系，用于派发子 Agent 时透传终端上下文 */
+    /**
+     * 业务会话到 SSH 终端会话的本地缓存。
+     * <p>同时写入 {@link SshSessionContextRegistry}，用于子 Agent 在线程池中恢复终端上下文。</p>
+     */
     private final Map<String, String> sessionTerminalContext = new ConcurrentHashMap<>();
 
     @Override
@@ -100,6 +110,7 @@ public class ChatService implements IChatService {
     public void bindTerminalSession(String sessionId, String terminalSessionId) {
         if (sessionId != null && !sessionId.isBlank() && terminalSessionId != null && !terminalSessionId.isBlank()) {
             sessionTerminalContext.put(sessionId, terminalSessionId);
+            SshSessionContextRegistry.bind(sessionId, terminalSessionId);
         }
     }
 
@@ -165,7 +176,7 @@ public class ChatService implements IChatService {
         Runner runner = aiAgentRegisterVO.getRunner();
 
         Content userMsg = Content.fromParts(Part.fromText(message));
-        return runner.runAsync(userId, sessionId, userMsg);
+        return runner.runAsync(userId, sessionId, userMsg, STREAM_RUN_CONFIG);
     }
 
     @Override
@@ -178,18 +189,35 @@ public class ChatService implements IChatService {
 
         Runner runner = aiAgentRegisterVO.getRunner();
 
-        // 设置终端会话ID到ThreadLocal，供 MCP 工具使用
+        // 将终端绑定同时写入本地缓存、注册表和 ThreadLocal，覆盖当前请求与子 Runner 两类执行路径。
         if (terminalSessionId != null && !terminalSessionId.isEmpty()) {
             log.info("设置终端会话ID: {}", terminalSessionId);
+            bindTerminalSession(sessionId, terminalSessionId);
             SshExecuteAdkTool.setCurrentTerminalSession(terminalSessionId);
+            // ADK Session 状态会随子 Runner 初始上下文传播，避免 ThreadLocal 在异步线程切换后丢失。
+            com.google.adk.sessions.Session session = runner.sessionService()
+                    .getSession(aiAgentRegisterVO.getAppName(), userId, sessionId, Optional.empty())
+                    .blockingGet();
+            if (session != null) {
+                session.state().put("terminalSessionId", terminalSessionId);
+            }
         } else {
             // 本次请求未显式携带终端会话时，回退到该业务会话的绑定关系
-            getTerminalSession(sessionId).ifPresent(SshExecuteAdkTool::setCurrentTerminalSession);
+            getTerminalSession(sessionId).ifPresent(value -> {
+                bindTerminalSession(sessionId, value);
+                SshExecuteAdkTool.setCurrentTerminalSession(value);
+                com.google.adk.sessions.Session session = runner.sessionService()
+                        .getSession(aiAgentRegisterVO.getAppName(), userId, sessionId, Optional.empty())
+                        .blockingGet();
+                if (session != null) {
+                    session.state().put("terminalSessionId", value);
+                }
+            });
         }
 
         Content userMsg = Content.fromParts(Part.fromText(message));
 
-        return runner.runAsync(userId, sessionId, userMsg);
+        return runner.runAsync(userId, sessionId, userMsg, STREAM_RUN_CONFIG);
     }
 
     /**

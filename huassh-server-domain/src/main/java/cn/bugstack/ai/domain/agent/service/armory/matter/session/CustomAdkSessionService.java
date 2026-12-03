@@ -1,6 +1,7 @@
 package cn.bugstack.ai.domain.agent.service.armory.matter.session;
 
 import cn.bugstack.ai.domain.agent.service.armory.matter.session.model.SessionSnapshot;
+import cn.bugstack.ai.domain.agent.service.prompt.PromptEnvelope;
 import com.google.adk.events.Event;
 import com.google.adk.sessions.BaseSessionService;
 import com.google.adk.sessions.GetSessionConfig;
@@ -409,11 +410,11 @@ public class CustomAdkSessionService implements BaseSessionService {
      */
     private Event sanitizeUserEvent(Event event) {
         String text = event.stringifyContent();
-        if (text == null || text.isBlank()) {
+        if (text.isBlank()) {
             return event;
         }
 
-        String actualUserMessage = stripDynamicSuffix(text);
+        String actualUserMessage = PromptEnvelope.extractUserMessage(text);
         if (actualUserMessage.equals(text)) {
             return event;
         }
@@ -426,59 +427,6 @@ public class CustomAdkSessionService implements BaseSessionService {
                 .parts(List.of(Part.fromText(actualUserMessage)))
                 .build());
         return sanitized;
-    }
-
-    /**
-     * 从文本中剥离动态注入后缀。
-     *
-     * <p>优先按 {@code \n---\n} 分隔线切分；若没有分隔线，
-     * 再根据典型后缀段落标签做启发式判断。
-     *
-     * <p>案例 1：
-     * <pre>
-     *   帮我分析日志
-     *   ---
-     *   [系统环境]
-     *   ...
-     *
-     *   结果：帮我分析日志
-     * </pre>
-     *
-     * <p>案例 2：
-     * <pre>
-     *   再试一次 ls /var/log
-     *   ---
-     *   [关键事件]
-     *   - 工具执行失败
-     *
-     *   结果：再试一次 ls /var/log
-     * </pre>
-     *
-     * @param text 原始文本
-     * @return 剥离后缀后的文本
-     */
-    private String stripDynamicSuffix(String text) {
-        if (text.contains("\n---\n")) {
-            String[] parts = text.split("\\n---\\n", 2);
-            // 新格式：userMessage + "\n---\n" + 动态后缀，取 parts[0] 保留原始用户消息
-            return parts.length == 2 ? parts[0].trim() : text;
-        }
-
-        boolean looksLikeInjectedSuffix = text.endsWith("[系统环境]")
-                || text.endsWith("[最近执行的命令]")
-                || text.endsWith("[关键事件]")
-                || text.endsWith("[当前任务]");
-        if (!looksLikeInjectedSuffix) {
-            return text;
-        }
-
-        int splitIndex = text.indexOf('\n');
-        if (splitIndex < 0 || splitIndex >= text.length() - 1) {
-            return text;
-        }
-
-        String head = text.substring(0, splitIndex).trim();
-        return head.isEmpty() ? text : head;
     }
 
     /**

@@ -1,6 +1,7 @@
 package cn.bugstack.ai.domain.agent.service.context.provider.impl;
 
 import cn.bugstack.ai.domain.agent.service.ILongTermMemoryService;
+import cn.bugstack.ai.domain.agent.model.valobj.enums.ContextPlacement;
 import cn.bugstack.ai.domain.agent.service.context.provider.ContextProvider;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Component;
@@ -46,6 +47,11 @@ public class LongTermMemoryProvider implements ContextProvider {
     @Override
     public boolean enabled() {
         return true;
+    }
+
+    @Override
+    public ContextPlacement getPlacement() {
+        return ContextPlacement.STABLE_PREFIX;
     }
 
     /**

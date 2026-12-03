@@ -40,8 +40,11 @@ public class DynamicAgentOrchestrator {
     private final SubAgentDispatchService dispatchService;
     private final Executor executor;
 
+    /**
+     * 显式注入业务线程池；ADK 子任务并发执行必须与 HTTP/框架默认线程池隔离。
+     */
     public DynamicAgentOrchestrator(SubAgentDispatchService dispatchService,
-                                    @Qualifier("threadPoolExecutor")Executor executor) {
+                                    @Qualifier("threadPoolExecutor") Executor executor) {
         this.dispatchService = dispatchService;
         this.executor = executor;
     }

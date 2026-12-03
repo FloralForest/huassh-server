@@ -3,6 +3,7 @@ package cn.bugstack.ai.domain.agent.service.armory.matter.tools;
 import cn.bugstack.ai.domain.agent.model.valobj.dynamic.AgentExecutionContext;
 import cn.bugstack.ai.domain.agent.model.valobj.dynamic.DynamicTask;
 import cn.bugstack.ai.domain.agent.model.valobj.dynamic.TaskStatus;
+import cn.bugstack.ai.domain.agent.service.event.AgentEventPublisher;
 import cn.bugstack.ai.domain.agent.service.armory.catalog.AgentCatalog;
 import cn.bugstack.ai.domain.agent.service.armory.matter.session.factory.CustomRunnerFactory;
 import com.google.adk.agents.RunConfig;
@@ -14,8 +15,11 @@ import com.google.genai.types.Part;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import java.util.LinkedHashMap;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -40,13 +44,32 @@ public class SubAgentDispatchService {
     private final AgentCatalog agentCatalog;
     private final CustomRunnerFactory runnerFactory;
     private final Executor executor;
+    /**
+     * 事件发布器负责把独立 Runner 的事件转发到父请求的 SSE 流。
+     */
+    private final AgentEventPublisher agentEventPublisher;
 
+    /**
+     * 兼容旧调用方式；使用独立发布器兜底，但不会连接任何 SSE 监听器。
+     */
     public SubAgentDispatchService(AgentCatalog agentCatalog,
                                    CustomRunnerFactory runnerFactory,
-                                   @Qualifier("threadPoolExecutor")Executor executor) {
+                                   Executor executor) {
+        this(agentCatalog, runnerFactory, executor, new AgentEventPublisher());
+    }
+
+    /**
+     * Spring 注入入口；显式限定线程池，避免与框架默认异步执行器混淆。
+     */
+    @Autowired
+    public SubAgentDispatchService(AgentCatalog agentCatalog,
+                                   CustomRunnerFactory runnerFactory,
+                                   @Qualifier("threadPoolExecutor") Executor executor,
+                                   AgentEventPublisher agentEventPublisher) {
         this.agentCatalog = agentCatalog;
         this.runnerFactory = runnerFactory;
         this.executor = executor;
+        this.agentEventPublisher = agentEventPublisher;
     }
 
     /**
@@ -110,17 +133,35 @@ public class SubAgentDispatchService {
             if (context.getTerminalSessionId() != null) {
                 SshExecuteAdkTool.setCurrentTerminalSession(context.getTerminalSessionId());
             }
+            SshExecuteAdkTool.setCurrentSourceAgent(agent.name());
             for (int attempt = 1; attempt <= maxAttempts; attempt++) {
                 task.setAttempts(attempt);
                 try {
                     Runner runner = runnerFactory.create(agent, agent.name(), List.of());
                     Content content = Content.fromParts(Part.fromText(task.getRequest()));
                     RunConfig runConfig = RunConfig.builder().autoCreateSession(true).build();
+                    // 子 Runner 的 terminalSessionId 通过初始状态显式透传，避免线程切换后丢失 SSH 上下文。
+                    Map<String, Object> childState = new HashMap<>();
+                    if (context.getTerminalSessionId() != null) {
+                        childState.put("terminalSessionId", context.getTerminalSessionId());
+                    }
 
-                    List<Event> events = runner.runAsync("subagent-user", "subagent-" + invocationId + "-" + attempt, content, runConfig)
+                    List<Event> events = new ArrayList<>();
+                    runner.runAsync("subagent-user", "subagent-" + invocationId + "-" + attempt,
+                                    content, runConfig, childState)
                             .timeout(Optional.ofNullable(task.getTimeoutSeconds()).orElse(120), TimeUnit.SECONDS)
-                            .toList()
-                            .blockingGet();
+                            .blockingForEach(event -> {
+                                // 边执行边发布，前端可以实时看到子 Agent 的工具调用，而不是等待任务汇总后一次性返回（否则ui渲染效果就不咋地了，一坨一坨的）。
+                                events.add(event);
+                                if (context.getParentSessionId() != null
+                                        && !context.getParentSessionId().isBlank()
+                                        && !"unknown".equals(context.getParentSessionId())) {
+                                    agentEventPublisher.publish(
+                                            context.getParentSessionId(), context.getParentSessionKey(), event, true);
+                                } else {
+                                    agentEventPublisher.publishToOnlyActiveSession(event, true);
+                                }
+                            });
 
                     task.setResult(toResult(events));
                     task.setStatus(TaskStatus.COMPLETED);
@@ -140,6 +181,7 @@ public class SubAgentDispatchService {
             }
         } finally {
             SshExecuteAdkTool.clearCurrentTerminalSession();
+            SshExecuteAdkTool.clearCurrentSourceAgent();
         }
 
     }

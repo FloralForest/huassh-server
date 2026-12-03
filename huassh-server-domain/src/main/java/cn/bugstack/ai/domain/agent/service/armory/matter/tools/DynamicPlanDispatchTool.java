@@ -2,6 +2,7 @@ package cn.bugstack.ai.domain.agent.service.armory.matter.tools;
 
 import cn.bugstack.ai.domain.agent.model.valobj.dynamic.AgentExecutionContext;
 import cn.bugstack.ai.domain.agent.model.valobj.dynamic.DynamicTaskPlan;
+import cn.bugstack.ai.domain.agent.service.event.AgentEventPublisher;
 import com.google.adk.tools.BaseTool;
 import com.google.adk.tools.ToolContext;
 import com.google.common.collect.ImmutableList;
@@ -38,6 +39,12 @@ public class DynamicPlanDispatchTool extends BaseTool {
     private final String modelName;
     private final List<String> allowedAgents;
 
+    /** 负责发布规划派发工具的调用/响应事件，供 SSE 可视化 */
+    private final SubAgentDispatchEventPublisher eventPublisher;
+
+    /**
+     * 兼容旧调用方式；不注入事件发布器时派发仍可正常执行，只是不产生嵌套事件。
+     */
     public DynamicPlanDispatchTool(PlannerAgentBuilder plannerAgentBuilder,
                                    DynamicAgentOrchestrator orchestrator,
                                    PlanParser planParser,
@@ -45,6 +52,30 @@ public class DynamicPlanDispatchTool extends BaseTool {
                                    OpenAiApi openAiApi,
                                    String modelName,
                                    List<String> allowedAgents) {
+        this(plannerAgentBuilder, orchestrator, planParser, planValidator, openAiApi,
+                modelName, allowedAgents, null);
+    }
+
+    /**
+     * 创建动态规划派发工具。
+     *
+     * @param plannerAgentBuilder 独立规划器的执行入口
+     * @param orchestrator        任务 DAG 编排器
+     * @param planParser          LLM 计划解析器
+     * @param planValidator       计划依赖与结构校验器
+     * @param openAiApi           规划器使用的模型 API
+     * @param modelName           规划器模型名称
+     * @param allowedAgents       允许派发的子 Agent 名称白名单
+     * @param agentEventPublisher 可选事件发布器；为空时不回流工具事件
+     */
+    public DynamicPlanDispatchTool(PlannerAgentBuilder plannerAgentBuilder,
+                                   DynamicAgentOrchestrator orchestrator,
+                                   PlanParser planParser,
+                                   PlanValidator planValidator,
+                                   OpenAiApi openAiApi,
+                                   String modelName,
+                                   List<String> allowedAgents,
+                                   AgentEventPublisher agentEventPublisher) {
         super("planAndDispatchSubAgents", "根据用户任务复杂度规划并派发多个子Agent");
         this.plannerAgentBuilder = plannerAgentBuilder;
         this.orchestrator = orchestrator;
@@ -53,6 +84,7 @@ public class DynamicPlanDispatchTool extends BaseTool {
         this.openAiApi = openAiApi;
         this.modelName = modelName;
         this.allowedAgents = List.copyOf(allowedAgents);
+        this.eventPublisher = new SubAgentDispatchEventPublisher(agentEventPublisher);
     }
 
     /**
@@ -80,6 +112,8 @@ public class DynamicPlanDispatchTool extends BaseTool {
     @Override
     public Single<Map<String, Object>> runAsync(Map<String, Object> args, ToolContext toolContext) {
         String request = String.valueOf(args.getOrDefault("request", ""));
+        // 先发布规划工具调用，再运行规划和 DAG 编排，前端可区分“规划中”和“执行中”。
+        eventPublisher.publishCall(toolContext, name(), Map.of("request", request));
         try {
             // 1. 由独立规划器 LLM 生成 JSON 任务计划
             String planJson = plannerAgentBuilder.plan(openAiApi, modelName, request, allowedAgents);
@@ -91,22 +125,27 @@ public class DynamicPlanDispatchTool extends BaseTool {
 
             // 3. 构建执行上下文：透传父会话绑定的 SSH 终端会话
             // toolContext 可能为 null（如 LLM 直接触发工具调用而未经过完整 Runner 会话），需兜底
+            // 终端会话绑定通过注册表解析，兼容 ToolContext 缺失和子 Runner 线程切换场景。
             AgentExecutionContext context = AgentExecutionContext.builder()
                     .userId(toolContext != null ? toolContext.userId() : "unknown")
                     .agentId(toolContext != null ? toolContext.agentName() : "unknown")
                     .parentSessionId(toolContext != null ? toolContext.invocationId() : "unknown")
-                    .terminalSessionId(SshExecuteAdkTool.currentValue())
+                    .parentSessionKey(toolContext != null ? toolContext.sessionId() : null)
+                    .terminalSessionId(SshSessionContextRegistry.resolve(toolContext))
                     .build();
 
             // 4. 交给编排器按 DAG 并发执行
             Map<String, Object> result = orchestrator.execute(context, plan);
             result.put("success", result.get("allSucceeded"));
+            eventPublisher.publishResponse(toolContext, name(), result);
             return Single.just(result);
         } catch (Exception exception) {
             log.error("动态规划派发失败", exception);
-            return Single.just(ImmutableMap.of(
+            Map<String, Object> result = ImmutableMap.of(
                     "success", false,
-                    "error", String.valueOf(exception.getMessage())));
+                    "error", String.valueOf(exception.getMessage()));
+            eventPublisher.publishResponse(toolContext, name(), result);
+            return Single.just(result);
         }
     }
 }

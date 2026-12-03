@@ -1,24 +1,26 @@
 package cn.bugstack.ai.infrastructure.adapter.port;
 
 import cn.bugstack.ai.domain.ssh.adapter.port.ISshSessionPort;
-import cn.bugstack.ai.domain.ssh.model.entity.SshConnectionConfigEntity;
 import com.jcraft.jsch.JSch;
 import com.jcraft.jsch.JSchException;
 import com.jcraft.jsch.Session;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
-import java.io.ByteArrayInputStream;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
+/**
+ * SSH 会话管理器
+ * 管理所有活跃的 SSH 连接
+ */
 @Slf4j
 @Component
 public class SshSessionPort implements ISshSessionPort {
 
     private final ConcurrentHashMap<String, Session> sessions = new ConcurrentHashMap<>();
+    private final JSch jsch = new JSch();
 
     /**
      * 建立 SSH 连接
@@ -33,37 +35,19 @@ public class SshSessionPort implements ISshSessionPort {
      */
     public boolean connect(String connectionId, String host, int port, String username,
                            String password, String privateKey) {
-        return connect(connectionId, host, port, username, password, privateKey, new SshConnectionConfigEntity());
-    }
-
-    @Override
-    public boolean connect(String connectionId, String host, int port, String username,
-                           String password, String privateKey, SshConnectionConfigEntity config) {
         // 如果已连接，先断开
         disconnect(connectionId);
 
-        Session session = null;
         try {
-            config.withDefaults();
-            // 每次只加载当前连接的凭据，避免共享 JSch 实例串用身份。
-            JSch jsch = new JSch();
-            var trustedHosts = Path.of(System.getProperty("user.home"), ".ssh", "known_hosts");
-            if (config.getKnownHosts() != null && !config.getKnownHosts().isBlank()) {
-                jsch.setKnownHosts(new ByteArrayInputStream(config.getKnownHosts().getBytes(StandardCharsets.UTF_8)));
-            } else if (Files.isRegularFile(trustedHosts)) {
-                jsch.setKnownHosts(trustedHosts.toString());
-            }
-            session = jsch.getSession(username, host, port);
-            session.setConfig("StrictHostKeyChecking", config.getStrictHostKeyCheck() ? "yes" : "no");
-            session.setServerAliveInterval(Math.max(0, Math.min(config.getKeepaliveInterval(), 3600)) * 1000);
-            if (config.getCompression()) {
-                session.setConfig("compression.s2c", "zlib@openssh.com,zlib,none");
-                session.setConfig("compression.c2s", "zlib@openssh.com,zlib,none");
-            }
+            Session session = jsch.getSession(username, host, port);
+            session.setConfig("StrictHostKeyChecking", "no");
+            session.setConfig("ServerAliveInterval", "30");   // 每30秒发送keep-alive
+            session.setConfig("ServerAliveCountMax", "3");     // 3次无响应才断开
+            session.setTimeout(0); // 不设置socket超时，避免reader线程被误杀
 
             if (privateKey != null && !privateKey.isEmpty()) {
                 // 私钥认证
-                jsch.addIdentity(connectionId, privateKey.getBytes(StandardCharsets.UTF_8), null, null);
+                jsch.addIdentity(connectionId, privateKey.getBytes(), null, null);
             } else if (password != null && !password.isEmpty()) {
                 // 密码认证
                 session.setPassword(password);
@@ -72,12 +56,11 @@ public class SshSessionPort implements ISshSessionPort {
                 return false;
             }
 
-            session.connect(Math.max(1, Math.min(config.getConnectTimeout(), 60)) * 1000);
+            session.connect();
             sessions.put(connectionId, session);
             log.info("SSH连接成功 connectionId={} host={}:{} user={}", connectionId, host, port, username);
             return true;
         } catch (JSchException e) {
-            if (session != null) session.disconnect();
             log.error("SSH连接失败 connectionId={} host={}:{} error={}", connectionId, host, port, e.getMessage());
             return false;
         }
@@ -94,6 +77,12 @@ public class SshSessionPort implements ISshSessionPort {
             session.disconnect();
             log.info("SSH连接已断开 connectionId={}", connectionId);
         }
+    }
+
+    @Override
+    public Set<String> getActiveConnectionIds() {
+        // 返回快照，避免遍历期间并发修改
+        return new HashSet<>(sessions.keySet());
     }
 
     /**
@@ -117,4 +106,3 @@ public class SshSessionPort implements ISshSessionPort {
         return sessions.get(connectionId);
     }
 }
-

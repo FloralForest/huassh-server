@@ -288,12 +288,14 @@ public class MySpringAI extends BaseLlm {
             log.info("SpringAI-Usage 原始数据 | nativeUsage:{} | promptTokens:{} | completionTokens:{} | cachedTokens:{}",
                     nativeUsage, promptTokens, completionTokens, cachedTokens);
 
-            GenerateContentResponseUsageMetadata metadata = GenerateContentResponseUsageMetadata.builder()
+            GenerateContentResponseUsageMetadata.Builder metadataBuilder = GenerateContentResponseUsageMetadata.builder()
                     .promptTokenCount(promptTokens)
                     .candidatesTokenCount(completionTokens)
-                    .totalTokenCount(totalTokens)
-                    .cachedContentTokenCount(cachedTokens)
-                    .build();
+                    .totalTokenCount(totalTokens);
+            if (cachedTokens != null) {
+                metadataBuilder.cachedContentTokenCount(cachedTokens);
+            }
+            GenerateContentResponseUsageMetadata metadata = metadataBuilder.build();
             log.info("enrichWithUsageMetadata metadata 构建完成:{}", metadata);
             LlmResponse.Builder builder = LlmResponse.builder()
                     .content(llmResponse.content().orElse(null))

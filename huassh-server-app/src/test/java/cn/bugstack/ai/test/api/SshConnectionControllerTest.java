@@ -81,8 +81,9 @@ public class SshConnectionControllerTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.code").value("0000"))
                 .andExpect(jsonPath("$.data[0].status").value(0))
                 .andExpect(jsonPath("$.data[0].password").doesNotExist())
-                .andExpect(jsonPath("$.data[0].encrypted").doesNotExist())
-                .andExpect(jsonPath("$.data[0].userId").doesNotExist());
+                // 元数据与 wali 对齐，认证凭据仍不返回。
+                .andExpect(jsonPath("$.data[0].encrypted").value(1))
+                .andExpect(jsonPath("$.data[0].userId").value("default"));
         mvc.perform(get(BASE + "/get_connection").param("connectionId", "test-id"))
                 .andExpect(jsonPath("$.data.connectTimeout").value(25))
                 .andExpect(jsonPath("$.data.knownHosts").doesNotExist())

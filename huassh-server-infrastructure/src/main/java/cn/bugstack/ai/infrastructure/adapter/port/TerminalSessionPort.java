@@ -50,6 +50,9 @@ public class TerminalSessionPort implements ITerminalSessionPort {
     /** sessionId -> 读取线程是否存活 */
     private final Map<String, Boolean> readerAlive = new ConcurrentHashMap<>();
 
+    /** sessionId -> 会话是否仍然存活（channel 未断开） */
+    private final Map<String, Boolean> sessionAlive = new ConcurrentHashMap<>();
+
     /** connectionId -> 当前活跃的 sessionId（一个连接只允许一个终端会话） */
     private final Map<String, String> activeConnectionSession = new ConcurrentHashMap<>();
 
@@ -84,6 +87,7 @@ public class TerminalSessionPort implements ITerminalSessionPort {
             outputStreams.put(sessionId, out);
             outputBuffers.put(sessionId, new StringBuilder());
             activeConnectionSession.put(connectionId, sessionId);
+            sessionAlive.put(sessionId, true);
 
             // 启动输出读取线程，持续读取 shell 输出到缓冲区
             startOutputReader(sessionId, in);
@@ -206,6 +210,19 @@ public class TerminalSessionPort implements ITerminalSessionPort {
             throw new IllegalArgumentException("终端会话不存在或已关闭 sessionId=" + sessionId);
         }
 
+        // 校验 channel 是否仍然存活，避免往已断开的连接写命令导致静默失败
+        ChannelShell channel = channels.get(sessionId);
+        if (channel == null || !channel.isConnected()) {
+            sessionAlive.put(sessionId, false);
+            log.warn("[executeCommandAndWait] SSH通道已断开，拒绝执行 sessionId={} command={}", sessionId, command);
+            throw new IllegalStateException("SSH终端连接已断开，请重新打开终端连接后重试");
+        }
+        Boolean alive = sessionAlive.get(sessionId);
+        if (alive != null && !alive) {
+            log.warn("[executeCommandAndWait] 会话已标记为失效 sessionId={} command={}", sessionId, command);
+            throw new IllegalStateException("SSH终端连接已断开，请重新打开终端连接后重试");
+        }
+
         // 创建或获取AI命令独立缓冲区
         StringBuilder aiBuffer = aiCommandBuffers.computeIfAbsent(sessionId, k -> new StringBuilder());
 
@@ -230,49 +247,61 @@ public class TerminalSessionPort implements ITerminalSessionPort {
                 out.write(fullCommand.getBytes(StandardCharsets.UTF_8));
                 out.flush();
             } catch (IOException e) {
-                throw new RuntimeException("写入终端失败: " + e.getMessage(), e);
+                sessionAlive.put(sessionId, false);
+                log.error("[executeCommandAndWait] 写入终端失败，标记会话失效 sessionId={} reason={}", sessionId, e.getMessage());
+                throw new RuntimeException("SSH终端连接已断开: " + e.getMessage(), e);
             }
             log.info("[executeCommandAndWait] 命令已写入 sessionId={} command={}", sessionId, command);
 
             // 3. 等待输出稳定（使用 wait/notifyAll 机制）
-            // 单调时钟避免系统校时影响超时；缓冲区累积长度不等于本轮新增数据。
-            long startedAt = System.nanoTime();
-            long timeoutNanos = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMs);
-            long lastChangedAt = startedAt;
-            int lastLength = 0;
-            final long POLL_INTERVAL = 100;
+            long deadline = System.currentTimeMillis() + timeoutMs;
+            int stableCount = 0;
+            final int STABLE_THRESHOLD = 3; // 连续 3 次无新数据认为输出完成
+            final long POLL_INTERVAL = 100; // 轮询间隔 ms
 
-            while (System.nanoTime() - startedAt < timeoutNanos) {
+            while (System.currentTimeMillis() < deadline) {
+                // reader 线程已死且缓冲区无数据，说明连接已断开，快速失败
+                Boolean readerRunning = readerAlive.get(sessionId);
+                if (Boolean.FALSE.equals(readerRunning) && aiBuffer.length() == 0) {
+                    sessionAlive.put(sessionId, false);
+                    log.warn("[executeCommandAndWait] reader线程已退出且无输出，判定连接断开 sessionId={}", sessionId);
+                    throw new IllegalStateException("SSH终端连接已断开，请重新打开终端连接后重试");
+                }
+
                 synchronized (aiBuffer) {
-                    long now = System.nanoTime();
-                    int length = aiBuffer.length();
-                    if (length != lastLength) {
-                        lastLength = length;
-                        lastChangedAt = now;
+                    // 等待数据到达或超时
+                    long waitMs = Math.min(POLL_INTERVAL, deadline - System.currentTimeMillis());
+                    if (waitMs > 0 && aiBuffer.length() == 0) {
+                        try {
+                            aiBuffer.wait(waitMs);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            break;
+                        }
                     }
-                    long quietMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(now - lastChangedAt);
-                    if (length > 0 && quietMs >= 300 && containsPrompt(aiBuffer.toString())) {
+
+                    if (aiBuffer.length() > 0) {
+                        stableCount = 0; // 有新数据，重置稳定计数
+                    } else {
+                        stableCount++;
+                    }
+                }
+
+                // 检查是否输出稳定
+                if (stableCount >= STABLE_THRESHOLD) {
+                    String output;
+                    synchronized (aiBuffer) {
+                        output = aiBuffer.toString();
+                    }
+                    if (output.length() > 0 && containsPrompt(output)) {
                         log.info("[executeCommandAndWait] 输出稳定(检测到prompt) sessionId={} outputLength={}",
-                                sessionId, length);
+                                sessionId, output.length());
                         break;
                     }
-                    // 保留原有无提示符兜底，但没有任何输出时不能提前当作执行完成。
-                    if (length > 0 && quietMs >= 900) {
+                    // 没有 prompt 但稳定了很久，也认为完成
+                    if (stableCount >= STABLE_THRESHOLD * 3) {
                         log.info("[executeCommandAndWait] 输出稳定(无prompt超时) sessionId={}", sessionId);
                         break;
-                    }
-                    if (!sessionExists(sessionId) || Boolean.FALSE.equals(readerAlive.get(sessionId))) {
-                        throw new IllegalStateException("等待命令输出时终端已断开 sessionId=" + sessionId);
-                    }
-                    long remaining = timeoutNanos - (System.nanoTime() - startedAt);
-                    if (remaining <= 0) break;
-                    try {
-                        // 即使缓冲区非空也要等待，释放锁供 reader 追加数据，避免忙循环。
-                        long waitNanos = Math.min(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(POLL_INTERVAL), remaining);
-                        java.util.concurrent.TimeUnit.NANOSECONDS.timedWait(aiBuffer, waitNanos);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        throw new IllegalStateException("等待命令输出被中断 sessionId=" + sessionId, e);
                     }
                 }
             }
@@ -405,7 +434,11 @@ public class TerminalSessionPort implements ITerminalSessionPort {
     @Override
     public boolean sessionExists(String sessionId) {
         ChannelShell channel = channels.get(sessionId);
-        return channel != null && channel.isConnected();
+        if (channel == null || !channel.isConnected()) {
+            return false;
+        }
+        Boolean alive = sessionAlive.get(sessionId);
+        return alive == null || alive;
     }
 
     // ========== 内部方法 ==========
@@ -451,8 +484,9 @@ public class TerminalSessionPort implements ITerminalSessionPort {
                         }
                     }
                 }
-                // in.read() 返回 -1，说明 shell channel EOF
-                log.warn("终端 Shell Channel EOF sessionId={}", sessionId);
+                // in.read() 返回 -1，说明 shell channel EOF，连接已断开
+                sessionAlive.put(sessionId, false);
+                log.warn("终端 Shell Channel EOF，标记会话失效 sessionId={}", sessionId);
             } catch (java.net.SocketTimeoutException e) {
                 // SocketTimeout 不是断连，重试即可——但实际不应到这里了（setTimeout(0)）
                 // 保留作为防御性处理
@@ -473,7 +507,9 @@ public class TerminalSessionPort implements ITerminalSessionPort {
                     }
                     return;
                 }
-                log.debug("终端输出读取异常 sessionId={} reason={}", sessionId, e.getMessage());
+                // channel 已断开，标记会话失效
+                sessionAlive.put(sessionId, false);
+                log.warn("终端输出读取异常(channel已断开)，标记会话失效 sessionId={} reason={}", sessionId, e.getMessage());
             } finally {
                 readerAlive.put(sessionId, false);
 
@@ -481,14 +517,25 @@ public class TerminalSessionPort implements ITerminalSessionPort {
                 ChannelShell ch = channels.get(sessionId);
                 boolean channelConnected = ch != null && ch.isConnected();
                 boolean channelClosed = ch != null && ch.isClosed();
-                log.warn("终端输出读取线程退出 sessionId={} channelConnected={} channelClosed={}",
-                        sessionId, channelConnected, channelClosed);
+                // channel 已断开时标记会话失效，让 executeCommandAndWait 快速失败
+                if (!channelConnected) {
+                    sessionAlive.put(sessionId, false);
+                }
+                log.warn("终端输出读取线程退出 sessionId={} channelConnected={} channelClosed={} sessionAlive={}",
+                        sessionId, channelConnected, channelClosed, sessionAlive.get(sessionId));
 
                 // 通知等待中的 read() 方法：线程已退出，不再有数据
                 StringBuilder buffer = outputBuffers.get(sessionId);
                 if (buffer != null) {
                     synchronized (buffer) {
                         buffer.notifyAll();
+                    }
+                }
+                // 通知等待中的 executeCommandAndWait：线程已退出，让它能检测到断连
+                StringBuilder aiBuffer = aiCommandBuffers.get(sessionId);
+                if (aiBuffer != null) {
+                    synchronized (aiBuffer) {
+                        aiBuffer.notifyAll();
                     }
                 }
             }
@@ -521,6 +568,7 @@ public class TerminalSessionPort implements ITerminalSessionPort {
 
         outputBuffers.remove(sessionId);
         readerAlive.remove(sessionId);
+        sessionAlive.remove(sessionId);
         aiCommandBuffers.remove(sessionId);
         aiCommandMode.remove(sessionId);
     }

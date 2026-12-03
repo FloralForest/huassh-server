@@ -208,7 +208,7 @@ public class ToolCallNode extends AbstractAIAgentReActSupport {
     private String executeTool(String toolName, String args) throws Exception {
         if ("executeCommand".equals(toolName)) {
             String command = resolveCommandArgument(args);
-            Map<String, Object> result = sshExecuteAdkTool.executeCommand(command);
+            Map<String, Object> result = sshExecuteAdkTool.executeCommand(command, null);
             return formatToolExecutionResult(result);
         }
         throw new UnsupportedOperationException("Unsupported tool: " + toolName);

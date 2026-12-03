@@ -3,11 +3,11 @@ package cn.bugstack.ai.domain.agent.service.context;
 import cn.bugstack.ai.domain.agent.model.valobj.prompt.MilestoneVO;
 import cn.bugstack.ai.domain.agent.model.valobj.prompt.PromptContextVO;
 import cn.bugstack.ai.domain.agent.service.IChatContextService;
+import cn.bugstack.ai.domain.agent.model.valobj.enums.ContextPlacement;
 import cn.bugstack.ai.domain.agent.service.context.provider.ContextProvider;
 import cn.bugstack.ai.domain.agent.service.context.reducer.impl.HybridReducer;
 import org.springframework.stereotype.Service;
 
-import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Resource;
 import java.util.Collections;
 import java.util.Comparator;
@@ -145,6 +145,8 @@ public class ChatContextService implements IChatContextService {
     @SuppressWarnings("unchecked")
     public PromptContextVO buildPromptContext(String sessionId, String userId, String terminalSessionId, List<Map<String, Object>> messageHistory) {
         Map<String, Object> finalCtx = new HashMap<>();
+        Map<String, Object> stableContext = new HashMap<>();
+        Map<String, Object> ephemeralContext = new HashMap<>();
 
         for (ContextProvider provider : providers) {
             if (!provider.enabled()) continue;
@@ -152,6 +154,11 @@ public class ChatContextService implements IChatContextService {
             Map<String, Object> ctx = provider.provide(sessionId, userId, terminalSessionId, messageHistory);
             if (ctx != null) {
                 finalCtx.putAll(ctx);
+                if (provider.getPlacement() == ContextPlacement.STABLE_PREFIX) {
+                    stableContext.putAll(ctx);
+                } else {
+                    ephemeralContext.putAll(ctx);
+                }
             }
         }
 
@@ -166,6 +173,8 @@ public class ChatContextService implements IChatContextService {
                 // 经 DynamicPromptBuilder 渲染为 [长期记忆] 段落拼到用户消息前面。
                 .longTermMemorySummary((String) finalCtx.get("longTermMemorySummary"))
                 .taskDescription((String) finalCtx.get("taskDescription"))
+                .stableContext(stableContext)
+                .ephemeralContext(ephemeralContext)
                 .build();
     }
 

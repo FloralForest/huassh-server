@@ -2,7 +2,9 @@ package cn.bugstack.ai.domain.agent.service.context.provider.impl;
 
 import cn.bugstack.ai.domain.agent.model.valobj.intent.TaskStateVO;
 import cn.bugstack.ai.domain.agent.service.IIntentService;
+import cn.bugstack.ai.domain.agent.model.valobj.enums.ContextPlacement;
 import cn.bugstack.ai.domain.agent.service.context.provider.ContextProvider;
+import cn.bugstack.ai.domain.agent.service.prompt.PromptEnvelope;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Component;
 
@@ -64,6 +66,11 @@ public class TaskProvider implements ContextProvider {
     }
 
     @Override
+    public ContextPlacement getPlacement() {
+        return ContextPlacement.STABLE_PREFIX;
+    }
+
+    @Override
     public Map<String, Object> provide(String sessionId, String userId, String terminalSessionId, List<Map<String, Object>> messageHistory) {
         Map<String, Object> result = new HashMap<>();
 
@@ -85,7 +92,7 @@ public class TaskProvider implements ContextProvider {
                     .ifPresent(m -> {
                         String content = (String) m.get("content");
                         if (content != null) {
-                            result.put("taskDescription", stripDynamicSuffix(content));
+                            result.put("taskDescription", PromptEnvelope.extractUserMessage(content));
                         }
                     });
         }
@@ -93,12 +100,4 @@ public class TaskProvider implements ContextProvider {
         return result;
     }
 
-    private String stripDynamicSuffix(String text) {
-        if (text == null) return null;
-        if (text.contains("\n---\n")) {
-            String[] parts = text.split("\\n---\\n", 2);
-            return parts.length == 2 ? parts[0].trim() : text;
-        }
-        return text;
-    }
 }
