@@ -16,6 +16,8 @@ ai:
               embeddings-path: v1/embeddings
             chat-model:
               model: GLM-5.3-Flash
+              # 推理强度；minimal、low、medium、high（仅推理模型生效，非推理模型忽略）
+              reasoning-effort: medium
                 # MCP 工具配置
                 #              tool-mcp-list:
                 #                - local:

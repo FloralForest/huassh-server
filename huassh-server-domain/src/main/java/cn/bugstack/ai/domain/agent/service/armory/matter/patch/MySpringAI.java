@@ -9,12 +9,16 @@ import com.google.adk.models.springai.MessageConverter;
 import com.google.adk.models.springai.error.SpringAIErrorMapper;
 import com.google.adk.models.springai.observability.SpringAIObservabilityHandler;
 import com.google.adk.models.springai.properties.SpringAIProperties;
+import com.google.genai.types.GenerateContentResponseUsageMetadata;
 import io.reactivex.rxjava3.core.BackpressureStrategy;
 import io.reactivex.rxjava3.core.Flowable;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.StreamingChatModel;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.chat.metadata.Usage;
+import org.springframework.ai.openai.api.OpenAiApi;
 import reactor.core.publisher.Flux;
 
 import java.util.Objects;
@@ -22,6 +26,7 @@ import java.util.Objects;
 /**
  * Spring AI 补丁
  */
+@Slf4j
 public class MySpringAI extends BaseLlm {
 
     private final ChatModel chatModel;
@@ -158,7 +163,8 @@ public class MySpringAI extends BaseLlm {
             observabilityHandler.logRequest(prompt.toString(), model());
 
             ChatResponse chatResponse = chatModel.call(prompt);
-            LlmResponse llmResponse = messageConverter.toLlmResponse(chatResponse);
+            LlmResponse llmResponse = enrichWithUsageMetadata(
+                    messageConverter.toLlmResponse(chatResponse), chatResponse);
 
             observabilityHandler.logResponse(extractTextFromResponse(llmResponse), model());
 
@@ -203,7 +209,9 @@ public class MySpringAI extends BaseLlm {
                                             try {
                                                 // Use enhanced streaming-aware conversion
                                                 LlmResponse llmResponse =
-                                                        messageConverter.toLlmResponse(chatResponse, true);
+                                                        enrichWithUsageMetadata(
+                                                                messageConverter.toLlmResponse(chatResponse, true),
+                                                                chatResponse);
                                                 emitter.onNext(llmResponse);
                                             } catch (Exception e) {
                                                 observabilityHandler.recordError(context, e);
@@ -255,6 +263,76 @@ public class MySpringAI extends BaseLlm {
         return config;
     }
 
+    /**
+     * 补全 LlmResponse 的 usageMetadata（ADK MessageConverter 不设置该字段）。
+     * 从 Spring AI ChatResponse 的 metadata 中提取 token 用量，
+     * 并尝试从 OpenAI 原生 Usage 中提取 cachedTokens（缓存命中 token 数）。
+     */
+    private LlmResponse enrichWithUsageMetadata(LlmResponse llmResponse, ChatResponse chatResponse) {
+        try {
+            log.info("enrichWithUsageMetadata 开始 | chatResponse:{} | metadata:{}",
+                    chatResponse != null, chatResponse != null ? chatResponse.getMetadata() : "null");
+            if (chatResponse == null || chatResponse.getMetadata() == null) {
+                return llmResponse;
+            }
+            Usage usage = chatResponse.getMetadata().getUsage();
+            log.info("enrichWithUsageMetadata usage:{}", usage);
+            if (usage == null) {
+                return llmResponse;
+            }
+            Integer promptTokens = usage.getPromptTokens();
+            Integer completionTokens = usage.getCompletionTokens();
+            Integer totalTokens = usage.getTotalTokens();
+            Integer cachedTokens = extractCachedTokens(usage);
+            Object nativeUsage = usage.getNativeUsage();
+            log.info("SpringAI-Usage 原始数据 | nativeUsage:{} | promptTokens:{} | completionTokens:{} | cachedTokens:{}",
+                    nativeUsage, promptTokens, completionTokens, cachedTokens);
+
+            GenerateContentResponseUsageMetadata metadata = GenerateContentResponseUsageMetadata.builder()
+                    .promptTokenCount(promptTokens)
+                    .candidatesTokenCount(completionTokens)
+                    .totalTokenCount(totalTokens)
+                    .cachedContentTokenCount(cachedTokens)
+                    .build();
+            log.info("enrichWithUsageMetadata metadata 构建完成:{}", metadata);
+            LlmResponse.Builder builder = LlmResponse.builder()
+                    .content(llmResponse.content().orElse(null))
+                    .partial(llmResponse.partial().orElse(null))
+                    .turnComplete(llmResponse.turnComplete().orElse(null))
+                    .usageMetadata(metadata);
+            llmResponse.finishReason().ifPresent(builder::finishReason);
+            llmResponse.errorCode().ifPresent(builder::errorCode);
+            llmResponse.errorMessage().ifPresent(builder::errorMessage);
+            llmResponse.interrupted().ifPresent(builder::interrupted);
+            llmResponse.groundingMetadata().ifPresent(builder::groundingMetadata);
+            llmResponse.modelVersion().ifPresent(builder::modelVersion);
+            llmResponse.avgLogprobs().ifPresent(builder::avgLogprobs);
+            return builder.build();
+        } catch (Exception e) {
+            log.warn("补全 usageMetadata 失败", e);
+            return llmResponse;
+        }
+    }
+
+    /**
+     * 从 Spring AI Usage 的原生对象中提取缓存命中的 token 数。
+     * OpenAI 返回的 prompt_tokens_details.cached_tokens 即为缓存命中数。
+     */
+    private Integer extractCachedTokens(Usage usage) {
+        try {
+            Object nativeUsage = usage.getNativeUsage();
+            if (nativeUsage instanceof OpenAiApi.Usage openAiUsage) {
+                if (openAiUsage.promptTokensDetails() != null
+                        && openAiUsage.promptTokensDetails().cachedTokens() != null) {
+                    return openAiUsage.promptTokensDetails().cachedTokens();
+                }
+            }
+        } catch (Exception e) {
+            log.warn("提取 cachedTokens 失败: {}", e.getMessage());
+        }
+        return null;
+    }
+
     private int extractTokenCount(ChatResponse chatResponse) {
         // Spring AI may include usage metadata in the response
         // This is a simplified implementation - actual token counts depend on provider
@@ -300,5 +378,5 @@ public class MySpringAI extends BaseLlm {
         }
         return "";
     }
-    
+
 }
