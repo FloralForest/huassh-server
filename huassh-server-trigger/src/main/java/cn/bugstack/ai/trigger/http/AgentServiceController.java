@@ -11,11 +11,8 @@ import cn.bugstack.ai.types.exception.AppException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.adk.events.Event;
 import com.google.adk.events.EventActions;
-import com.google.genai.types.Content;
 import io.reactivex.rxjava3.core.Flowable;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.MediaType;
-import org.springframework.http.server.ServerHttpResponse;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
 
@@ -30,7 +27,6 @@ import java.util.stream.Collectors;
 @RequestMapping("/api/v1/")
 @CrossOrigin(origins = "*")
 public class AgentServiceController implements IAgentService {
-    private static final MediaType CHAT_STREAM_TYPE = MediaType.parseMediaType("application/x-ndjson;charset=UTF-8");
 
     @Resource
     private IChatService chatService;
@@ -157,7 +153,9 @@ public class AgentServiceController implements IAgentService {
         // MVP 简化版：直接使用 ChatService.handleMessageStream() 转发 SSE 事件
         // 将 ADK 事件流转为结构化 JSON SSE 事件，前端可区分文本和工具结果
         try {
-            log.info("MVP 流式对话 agentId:{}", requestDTO.getAgentId());
+            log.info("MVP 流式对话 agentId:{} userId:{} sessionId:{} terminalSessionId:{} message:{}",
+                    requestDTO.getAgentId(), requestDTO.getUserId(), requestDTO.getSessionId(),
+                    requestDTO.getTerminalSessionId(), requestDTO.getMessage());
 
             // 如果未指定 sessionId，先创建
             String sessionId = requestDTO.getSessionId();
@@ -166,20 +164,17 @@ public class AgentServiceController implements IAgentService {
             }
 
             // 创建 SSE 发射器（10 分钟超时，AI + SSH 命令执行可能需要较长时间）
-            ResponseBodyEmitter emitter = new ResponseBodyEmitter(10 * 60 * 1000L) {
-                @Override
-                protected void extendResponse(ServerHttpResponse output) {
-                    output.getHeaders().setContentType(CHAT_STREAM_TYPE);
-                    output.getHeaders().setCacheControl("no-store");
-                }
-            };
+            ResponseBodyEmitter emitter = new ResponseBodyEmitter(10 * 60 * 1000L);
 
-            // 只在处理当前请求的工作线程绑定，不能污染复用的 HTTP 请求线程。
+            // 绑定终端会话到 ThreadLocal（核心！工具从这里取 terminalSessionId）
             String terminalSessionId = requestDTO.getTerminalSessionId();
-            boolean terminalBound = terminalSessionId != null && !terminalSessionId.isBlank();
+            if (terminalSessionId != null && !terminalSessionId.isEmpty()) {
+                SshExecuteAdkTool.setCurrentTerminalSession(terminalSessionId);
+            }
 
             // 异步执行，避免阻塞 HTTP 线程
             String finalSessionId = sessionId;
+            chatService.bindTerminalSession(finalSessionId, terminalSessionId);
             new Thread(() -> {
                 ObjectMapper objectMapper = new ObjectMapper();
                 // 心跳保活线程：在 AI 处理期间定期发送 SSE 注释行，防止浏览器/proxy 超时断开
@@ -189,7 +184,7 @@ public class AgentServiceController implements IAgentService {
                         while (streaming.get()) {
                             Thread.sleep(15000); // 每 15 秒发一次心跳
                             try {
-                                emitter.send(": heartbeat\n\n", CHAT_STREAM_TYPE);
+                                emitter.send(": heartbeat\n\n");
                             } catch (Exception e) {
                                 break;
                             }
@@ -203,35 +198,36 @@ public class AgentServiceController implements IAgentService {
 
                 try {
                     // 调用 ChatService 获取事件流
-                    Flowable<Event> events = terminalBound
-                            ? chatService.handleMessageStream(requestDTO.getAgentId(), requestDTO.getUserId(),
-                                    finalSessionId, requestDTO.getMessage(), terminalSessionId)
-                            : chatService.handleMessageStream(requestDTO.getAgentId(), requestDTO.getUserId(),
-                                    finalSessionId, requestDTO.getMessage());
+                    Flowable<Event> events = chatService.handleMessageStream(
+                            requestDTO.getAgentId(),
+                            requestDTO.getUserId(),
+                            finalSessionId,
+                            requestDTO.getMessage(),
+                            terminalSessionId
+                    );
 
-                    ReplyText reply = new ReplyText();
+                    StringBuilder textAccumulator = new StringBuilder();
 
                     // 遍历事件流，转发为结构化 SSE JSON 事件
                     events.blockingForEach(event -> {
-                        if (event.errorCode().isPresent() || event.errorMessage().isPresent()) {
-                            throw new IllegalStateException("智能体事件报告失败。");
-                        }
                         try {
-                            String eventText = visibleReply(event);
-                            if (!eventText.isEmpty()) {
-                                reply.append(event, eventText);
-                                emitter.send(objectMapper.writeValueAsString(Map.of("event", "text",
-                                        "content", eventText, "fullText", reply.text.toString())) + "\n", CHAT_STREAM_TYPE);
+                            event.stringifyContent();
+
+                            // 1. 处理文本内容（AI 的回复文本）
+                            String eventText = event.stringifyContent();
+                            if (!eventText.isBlank()) {
+                                textAccumulator.append(eventText);
+
+                                Map<String, Object> textEvent = new HashMap<>();
+                                textEvent.put("event", "text");
+                                textEvent.put("content", eventText);
+                                textEvent.put("fullText", textAccumulator.toString());
+                                emitter.send(objectMapper.writeValueAsString(textEvent) + "\n");
+                                log.info("SSE text 事件已发送: length={}, fullTextLength={}, turnComplete={}",
+                                        eventText.length(), textAccumulator.length(), event.turnComplete());
                             }
 
-                            if (!terminalBound) {
-                                // 普通聊天只报告真实工具事件的阶段，不回传参数、结果或会话状态。
-                                if (!event.functionCalls().isEmpty()) emitter.send("{\"event\":\"tool_call\"}\n", CHAT_STREAM_TYPE);
-                                if (!event.functionResponses().isEmpty()) emitter.send("{\"event\":\"tool_result\"}\n", CHAT_STREAM_TYPE);
-                                return;
-                            }
-
-                            // 保留已有终端客户端的事件格式。
+                            // 2. 从 stateDelta 检测工具执行结果（SSH 命令输出）
                             EventActions actions = event.actions();
                             if (actions != null) {
                                 Map<String, Object> stateDelta = actions.stateDelta();
@@ -255,7 +251,7 @@ public class AgentServiceController implements IAgentService {
                                         toolCallEvent.put("toolCallId", toolCallId);
                                         toolCallEvent.put("toolName", "executeCommand");
                                         toolCallEvent.put("status", "success");
-                                        emitter.send(objectMapper.writeValueAsString(toolCallEvent) + "\n", CHAT_STREAM_TYPE);
+                                        emitter.send(objectMapper.writeValueAsString(toolCallEvent) + "\n");
 
                                         // 发送 tool_result 事件（SSH 命令输出）
                                         Map<String, Object> toolResultEvent = new HashMap<>();
@@ -263,7 +259,7 @@ public class AgentServiceController implements IAgentService {
                                         toolResultEvent.put("toolCallId", toolCallId);
                                         toolResultEvent.put("content", resultContent);
                                         toolResultEvent.put("status", "success");
-                                        emitter.send(objectMapper.writeValueAsString(toolResultEvent) + "\n", CHAT_STREAM_TYPE);
+                                        emitter.send(objectMapper.writeValueAsString(toolResultEvent) + "\n");
 
                                         log.info("工具执行结果已发送: stateKey={}, resultLength={}", stateKey, resultContent.length());
                                     }
@@ -278,8 +274,8 @@ public class AgentServiceController implements IAgentService {
                     // 发送 done 事件
                     Map<String, Object> doneEvent = new HashMap<>();
                     doneEvent.put("event", "done");
-                    doneEvent.put("content", reply.text.toString());
-                    emitter.send(objectMapper.writeValueAsString(doneEvent) + "\n", CHAT_STREAM_TYPE);
+                    doneEvent.put("content", textAccumulator.toString());
+                    emitter.send(objectMapper.writeValueAsString(doneEvent) + "\n");
 
                     emitter.complete();
                     log.info("MVP 流式对话完成 sessionId={}", finalSessionId);
@@ -289,8 +285,8 @@ public class AgentServiceController implements IAgentService {
                     try {
                         Map<String, Object> errorEvent = new HashMap<>();
                         errorEvent.put("event", "error");
-                        errorEvent.put("content", "智能体处理失败，请检查服务端日志。");
-                        emitter.send(objectMapper.writeValueAsString(errorEvent) + "\n", CHAT_STREAM_TYPE);
+                        errorEvent.put("content", e.getMessage());
+                        emitter.send(new ObjectMapper().writeValueAsString(errorEvent) + "\n");
                     } catch (Exception ignored) {
                     }
                     emitter.completeWithError(e);
@@ -309,33 +305,6 @@ public class AgentServiceController implements IAgentService {
             ResponseBodyEmitter emitter = new ResponseBodyEmitter();
             emitter.completeWithError(e);
             return emitter;
-        }
-    }
-
-    private static String visibleReply(Event event) {
-        // 页面只显示模型公开回复，不转发推理标记、工具响应或用户消息。
-        return event.content().filter(content -> "model".equals(content.role().orElse("")))
-                .flatMap(Content::parts).stream().flatMap(List::stream)
-                .filter(part -> !part.thought().orElse(false))
-                .flatMap(part -> part.text().stream()).collect(Collectors.joining());
-    }
-
-    private static final class ReplyText {
-        private final StringBuilder text = new StringBuilder();
-        private int partialStart = -1;
-        private String author;
-
-        private void append(Event event, String chunk) {
-            boolean sameTurn = partialStart >= 0 && java.util.Objects.equals(author, event.author());
-            if (event.partial().orElse(false)) {
-                if (!sameTurn) partialStart = text.length();
-                author = event.author();
-            } else {
-                // ADK 可能补发已经流过的完整文本；只替换同一作者本轮的分片。
-                if (sameTurn && chunk.startsWith(text.substring(partialStart))) text.setLength(partialStart);
-                partialStart = -1;
-            }
-            text.append(chunk);
         }
     }
 

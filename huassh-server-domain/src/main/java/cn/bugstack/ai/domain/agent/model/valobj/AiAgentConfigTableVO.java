@@ -145,6 +145,7 @@ public class AiAgentConfigTableVO {
             private String instruction;
             private String description;
             private String outputKey;
+            private List<String> subAgents;
 
         }
 
