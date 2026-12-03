@@ -6,8 +6,8 @@ ai:
           app-name: testAgent03
           agent:
             agent-id: 100003
-            agent-name: 单一智能体
-            agent-desc: 单一智能体
+            agent-name: 问答智能体
+            agent-desc: 问答智能体
           module:
             ai-api:
               base-url: "${AI_API_BASE_URL:https://apis.itedus.cn}"
@@ -31,9 +31,9 @@ ai:
 #                - type: directory
             agents:
               - name: onlyAgent
-                description: 编程实战学习计划
+                description: 执行百度搜索
                 instruction: |
-                  通过百度检索适合初学者的编程实战项目，并根据检索内容给出学习计划。
+                  用户问题可根据复杂程度执行百度搜索，给出合理的回复
             runner:
               agent-name: onlyAgent
               plugin-name-list:
