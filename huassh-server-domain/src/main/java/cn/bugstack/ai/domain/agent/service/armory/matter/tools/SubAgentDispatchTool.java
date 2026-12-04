@@ -129,12 +129,7 @@ public class SubAgentDispatchTool extends BaseTool {
                 terminalSessionId = SshSessionContextRegistry.get(toolContext.sessionId()).orElse(null);
             }
         }
-        if (terminalSessionId == null) {
-            terminalSessionId = SshSessionContextRegistry.only().orElse(null);
-        }
-        if (terminalSessionId == null) {
-            terminalSessionId = SshSessionContextRegistry.active().orElse(null);
-        }
+        // 没有父会话的明确绑定就不传终端，不能使用另一个对话的全局活跃终端。
         if (terminalSessionId != null) {
             childState.put("terminalSessionId", terminalSessionId);
             SshExecuteAdkTool.setCurrentTerminalSession(terminalSessionId);
@@ -147,7 +142,7 @@ public class SubAgentDispatchTool extends BaseTool {
                         publishEvent(parentInvocationId, parentSessionId, event);
                     }
                 })
-                .doFinally(SshExecuteAdkTool::clearCurrentSourceAgent)
+                .doFinally(() -> { SshExecuteAdkTool.clearCurrentSourceAgent(); SshExecuteAdkTool.clearCurrentTerminalSession(); })
                 .toList()
                 .map(events -> {
                     Map<String, Object> result = toResult(events, invocationId);

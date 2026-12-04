@@ -38,6 +38,9 @@ public interface IChatHistoryRepository {
      */
     void saveMessage(ChatMessageEntity message);
 
+    /** 同一正文的多个 TEXT 片段必须一并提交或回滚，不能留下半段“成功回复”。 */
+    void saveMessages(List<ChatMessageEntity> messages);
+
     /**
      * 获取指定会话最近 N 条消息（按时间倒序查询，返回时转为正序）。
      * <p>
@@ -96,4 +99,12 @@ public interface IChatHistoryRepository {
      * @return 消息列表（时间正序）
      */
     List<ChatMessageEntity> queryMessageList(String sessionId, int limit);
+
+    /** 三个标识同时校验，历史接口不能只凭 sessionId 读取消息。 */
+    ChatSessionEntity findSession(String agentId, String userId, String sessionId);
+
+    /** 仅用户/助手正文，按主键游标读取最近一页，不把工具参数返回页面。 */
+    List<ChatMessageEntity> queryDisplayMessages(String sessionId, Long beforeId, int limit);
+
+    void updateSessionTitle(String sessionId, String title);
 }

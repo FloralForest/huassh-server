@@ -23,4 +23,7 @@ public class AiAgentConfigResponseDTO {
      */
     private String agentDesc;
 
+    /** 页面只需知道是否依赖终端，不返回模型密钥或完整模块配置。 */
+    private boolean requiresTerminal;
+
 }

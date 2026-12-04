@@ -29,6 +29,13 @@ public interface IChatService {
      */
     String createSession(String agentId, String userId);
 
+    String createSession(String agentId, String userId, boolean newSession);
+
+    boolean requiresTerminal(String agentId);
+
+    /** 从服务端能力配置决定是否允许绑定；不相信页面提交的智能体名称。 */
+    String resolveTerminal(String agentId, String terminalSessionId);
+
     /**
      * 绑定业务会话与 SSH 终端会话
      */

@@ -9,4 +9,7 @@ public class CreateSessionRequestDTO {
 
     private String userId;
 
+    /** 新工作台显式创建独立、可恢复的会话；旧调用不改变默认行为。 */
+    private boolean newSession;
+
 }

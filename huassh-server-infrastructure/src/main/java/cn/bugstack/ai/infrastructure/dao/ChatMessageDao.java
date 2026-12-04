@@ -32,4 +32,11 @@ public class ChatMessageDao {
         return dsl.selectFrom(CHAT_MESSAGE).where(CHAT_MESSAGE.SESSION_ID.eq(sessionId))
                 .orderBy(CHAT_MESSAGE.ID.desc()).limit(limit).fetch();
     }
+
+    public List<ChatMessageRecord> queryDisplayMessages(String sessionId, Long beforeId, int limit) {
+        var m = CHAT_MESSAGE;
+        var condition = m.SESSION_ID.eq(sessionId).and(m.ROLE.in("user", "assistant"));
+        if (beforeId != null) condition = condition.and(m.ID.lt(beforeId));
+        return dsl.selectFrom(m).where(condition).orderBy(m.ID.desc()).limit(limit).fetch();
+    }
 }

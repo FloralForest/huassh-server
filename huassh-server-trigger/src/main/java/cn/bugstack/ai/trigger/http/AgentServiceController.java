@@ -73,6 +73,7 @@ public class AgentServiceController implements IAgentService {
                 responseDTO.setAgentId(agentConfig.getAgentId());
                 responseDTO.setAgentName(agentConfig.getAgentName());
                 responseDTO.setAgentDesc(agentConfig.getAgentDesc());
+                responseDTO.setRequiresTerminal(chatService.requiresTerminal(agentConfig.getAgentId()));
                 return responseDTO;
             }).collect(Collectors.toList());
 
@@ -102,7 +103,9 @@ public class AgentServiceController implements IAgentService {
     public Response<CreateSessionResponseDTO> createSession(@RequestBody CreateSessionRequestDTO requestDTO) {
         try {
             log.info("创建会话 agentId:{} userId:{}", requestDTO.getAgentId(), requestDTO.getUserId());
-            String sessionId = chatService.createSession(requestDTO.getAgentId(), requestDTO.getUserId());
+            String sessionId = requestDTO.isNewSession()
+                    ? chatService.createSession(requestDTO.getAgentId(), requestDTO.getUserId(), true)
+                    : chatService.createSession(requestDTO.getAgentId(), requestDTO.getUserId());
 
             CreateSessionResponseDTO responseDTO = new CreateSessionResponseDTO();
             responseDTO.setSessionId(sessionId);
@@ -188,11 +191,8 @@ public class AgentServiceController implements IAgentService {
 
             SseEmitter emitter = createSseEmitter(10 * 60 * 1000L);
 
-            String terminalSessionId = requestDTO.getTerminalSessionId();
-            if (terminalSessionId != null && !terminalSessionId.isEmpty()) {
-                SshSessionContextRegistry.setActive(terminalSessionId);
-                SshExecuteAdkTool.setCurrentTerminalSession(terminalSessionId);
-            }
+            // 问答即使被篡改请求附带终端，也必须在进入异步线程和监听器注册前去掉。
+            String terminalSessionId = chatService.resolveTerminal(requestDTO.getAgentId(), requestDTO.getTerminalSessionId());
 
             String finalSessionId = sessionId;
             chatService.bindTerminalSession(finalSessionId, terminalSessionId);

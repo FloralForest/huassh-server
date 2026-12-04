@@ -12,6 +12,7 @@ import cn.bugstack.ai.infrastructure.dao.jooq.tables.records.ChatMilestoneRecord
 import cn.bugstack.ai.infrastructure.dao.jooq.tables.records.ChatSessionRecord;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Timestamp;
 import java.util.ArrayList;
@@ -63,6 +64,7 @@ public class ChatHistoryRepository implements IChatHistoryRepository {
      * 更新会话消息计数（SQL: message_count = message_count + 1，保证并发安全）。
      */
     @Override
+    @Transactional
     public void saveMessage(ChatMessageEntity message) {
         ChatMessageRecord record = new ChatMessageRecord();
         record.setSessionId(message.getSessionId());
@@ -75,6 +77,9 @@ public class ChatHistoryRepository implements IChatHistoryRepository {
         chatMessageDao.insert(record);
         chatSessionDao.updateMessageCount(message.getSessionId());
     }
+
+    @Override @Transactional
+    public void saveMessages(List<ChatMessageEntity> messages) { messages.forEach(this::saveMessage); }
 
     /**
      * {@inheritDoc}
@@ -169,6 +174,19 @@ public class ChatHistoryRepository implements IChatHistoryRepository {
     public List<ChatMessageEntity> queryMessageList(String sessionId, int limit) {
         return getRecentMessages(sessionId, limit);
     }
+
+    @Override public ChatSessionEntity findSession(String agentId, String userId, String sessionId) {
+        var row = chatSessionDao.findSession(agentId, userId, sessionId);
+        return row == null ? null : toSessionEntity(row);
+    }
+
+    @Override public List<ChatMessageEntity> queryDisplayMessages(String sessionId, Long beforeId, int limit) {
+        var rows = new ArrayList<>(chatMessageDao.queryDisplayMessages(sessionId, beforeId, limit));
+        Collections.reverse(rows);
+        return rows.stream().map(this::toMessageEntity).toList();
+    }
+
+    @Override public void updateSessionTitle(String sessionId, String title) { chatSessionDao.updateTitle(sessionId, title); }
 
     // ==================== Record ↔ Entity 转换 ====================
 

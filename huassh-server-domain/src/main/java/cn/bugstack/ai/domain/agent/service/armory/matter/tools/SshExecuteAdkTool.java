@@ -84,7 +84,7 @@ public class SshExecuteAdkTool {
     /**
      * 在 SSH 终端执行命令。
      * <p>
-     * 终端会话按“ThreadLocal → ToolContext 初始状态”的顺序解析；
+     * ADK 优先使用 ToolContext 的明确绑定；无 ToolContext 的旧直接调用才使用 ThreadLocal。
      * toolContext 由 ADK 注入，用于子 Runner 或线程切换后恢复 SSH 上下文。
      * <p>
      * 案例 1：成功执行
@@ -132,12 +132,8 @@ public class SshExecuteAdkTool {
             ToolContext toolContext) {
 
         // 优先从 ThreadLocal 获取；缺失时再从 ADK Session 初始状态恢复。
-        String terminalSessionId = currentTerminalSession.get();
-        if ((terminalSessionId == null || terminalSessionId.isEmpty()) && toolContext != null) {
-            terminalSessionId = toolContext.state().get("terminalSessionId") instanceof String value
-                    ? value
-                    : null;
-        }
+        // ADK 明确的会话优先；ThreadLocal 只兼容没有 ToolContext 的旧 ReAct 直接调用。
+        String terminalSessionId = toolContext != null ? SshSessionContextRegistry.resolve(toolContext) : currentTerminalSession.get();
 
         log.info("[executeCommand] thread={}, terminalSessionId={}, command={}",
                 Thread.currentThread().getName(), terminalSessionId, command);

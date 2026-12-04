@@ -43,6 +43,8 @@ public final class SshSessionContextRegistry {
         return Optional.ofNullable(SESSION_TERMINALS.get(sessionId));
     }
 
+    public static void unbind(String sessionId) { if (sessionId != null) SESSION_TERMINALS.remove(sessionId); }
+
     /**
      * 仅当当前进程存在唯一业务会话绑定时返回该终端，用于保守兜底。
      */
@@ -67,8 +69,7 @@ public final class SshSessionContextRegistry {
     }
 
     /**
-     * 从 ToolContext、会话注册表和唯一活跃终端依次解析 SSH 会话。
-     * <p>解析顺序体现“显式状态优先、业务绑定次之、全局兜底最后”的隔离原则。</p>
+     * 只从 ToolContext 及其业务会话绑定解析 SSH；没有明确上下文就返回空。
      */
     public static String resolve(ToolContext toolContext) {
         if (toolContext != null) {
@@ -80,6 +81,7 @@ public final class SshSessionContextRegistry {
                 return boundValue;
             }
         }
-        return only().or(SshSessionContextRegistry::active).orElse(null);
+        // 没有明确业务上下文就拒绝解析，不能借用其他对话的“最近终端”。
+        return null;
     }
 }

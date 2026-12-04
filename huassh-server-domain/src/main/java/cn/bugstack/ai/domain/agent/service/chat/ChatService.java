@@ -9,6 +9,7 @@ import cn.bugstack.ai.domain.agent.model.valobj.AiAgentRegisterVO;
 import cn.bugstack.ai.domain.agent.model.valobj.properties.AiAgentAutoConfigProperties;
 import cn.bugstack.ai.domain.agent.model.valobj.dynamic.AgentExecutionContext;
 import cn.bugstack.ai.domain.agent.service.IChatService;
+import cn.bugstack.ai.domain.ssh.service.ISshTerminalService;
 import cn.bugstack.ai.domain.agent.service.armory.factory.DefaultArmoryFactory;
 import cn.bugstack.ai.domain.agent.service.armory.matter.tools.SshSessionContextRegistry;
 import cn.bugstack.ai.domain.agent.service.armory.matter.tools.SshExecuteAdkTool;
@@ -58,6 +59,9 @@ public class ChatService implements IChatService {
     @Resource
     private IChatHistoryRepository chatHistoryRepository;
 
+    @Resource private ChatHistoryService chatHistoryService;
+    @Resource private ISshTerminalService sshTerminalService;
+
     private final Map<String, String> userSessions = new ConcurrentHashMap<>();
     private record ProgressSession(String agentId, String userId, String sessionId) {}
     private final Set<ProgressSession> progressRuns = ConcurrentHashMap.newKeySet();
@@ -88,6 +92,27 @@ public class ChatService implements IChatService {
 
     @Override
     public String createSession(String agentId, String userId) {
+        return createSession(agentId, userId, false);
+    }
+
+    @Override public boolean requiresTerminal(String agentId) {
+        var tables = aiAgentAutoConfigProperties.getTables();
+        if (tables != null) for (var table : tables.values()) {
+            if (table.getAgent() != null && agentId.equals(table.getAgent().getAgentId())) return table.getModule().isSshToolsEnabled();
+        }
+        throw new IllegalArgumentException("智能体配置不存在。");
+    }
+
+    @Override public String resolveTerminal(String agentId, String terminalSessionId) {
+        if (!requiresTerminal(agentId)) return null;
+        if (terminalSessionId == null || terminalSessionId.isBlank() || !sshTerminalService.sessionExists(terminalSessionId))
+            throw new IllegalArgumentException("SSH 运维智能体需要当前有效的服务端终端，请先连接服务器。");
+        return terminalSessionId;
+    }
+
+    @Override
+    public String createSession(String agentId, String userId, boolean newSession) {
+        ChatHistoryService.id(agentId); ChatHistoryService.id(userId);
         AiAgentRegisterVO aiAgentRegisterVO = defaultArmoryFactory.getAiAgentRegisterVO(agentId);
 
         if (null == aiAgentRegisterVO) {
@@ -101,6 +126,19 @@ public class ChatService implements IChatService {
         // 绘图的新建对话必须真正隔离旧 XML；SSH 仍复用原来的默认会话。
         if (runner instanceof InMemoryRunner) {
             return runner.sessionService().createSession(appName, userId).blockingGet().id();
+        }
+
+        if (newSession) {
+            Session created = runner.sessionService().createSession(appName, userId).blockingGet();
+            try {
+                // 工作台明确请求持久会话时，落库失败必须报错，不能返回一个刷新即丢的编号。
+                chatHistoryRepository.saveSession(ChatSessionEntity.builder().id(created.id()).agentId(agentId).userId(userId)
+                        .title("新会话").messageCount(0).build());
+                return created.id();
+            } catch (RuntimeException failure) {
+                runner.sessionService().deleteSession(appName, userId, created.id()).blockingAwait();
+                throw new IllegalStateException("聊天会话保存失败，请检查数据库服务。", failure);
+            }
         }
 
         return userSessions.computeIfAbsent(sessionKey, key -> {
@@ -294,36 +332,22 @@ public class ChatService implements IChatService {
         }
 
         Runner runner = aiAgentRegisterVO.getRunner();
-
-        // 将终端绑定同时写入本地缓存、注册表和 ThreadLocal，覆盖当前请求与子 Runner 两类执行路径。
-        if (terminalSessionId != null && !terminalSessionId.isEmpty()) {
-            log.info("设置终端会话ID: {}", terminalSessionId);
-            bindTerminalSession(sessionId, terminalSessionId);
-            SshExecuteAdkTool.setCurrentTerminalSession(terminalSessionId);
-            // ADK Session 状态会随子 Runner 初始上下文传播，避免 ThreadLocal 在异步线程切换后丢失。
-            com.google.adk.sessions.Session session = runner.sessionService()
-                    .getSession(aiAgentRegisterVO.getAppName(), userId, sessionId, Optional.empty())
-                    .blockingGet();
-            if (session != null) {
-                session.state().put("terminalSessionId", terminalSessionId);
+        String effectiveTerminal = resolveTerminal(agentId, terminalSessionId);
+        return chatHistoryService.archive(agentId, userId, sessionId, message, () -> {
+            Session runtime = chatHistoryService.prepare(runner, agentId, userId, sessionId);
+            SshExecuteAdkTool.clearCurrentTerminalSession();
+            runtime.state().remove("terminalSessionId");
+            if (effectiveTerminal != null) {
+                bindTerminalSession(sessionId, effectiveTerminal);
+                runtime.state().put("terminalSessionId", effectiveTerminal);
+                SshExecuteAdkTool.setCurrentTerminalSession(effectiveTerminal);
+            } else {
+                sessionTerminalContext.remove(sessionId);
+                SshSessionContextRegistry.unbind(sessionId);
             }
-        } else {
-            // 本次请求未显式携带终端会话时，回退到该业务会话的绑定关系
-            getTerminalSession(sessionId).ifPresent(value -> {
-                bindTerminalSession(sessionId, value);
-                SshExecuteAdkTool.setCurrentTerminalSession(value);
-                com.google.adk.sessions.Session session = runner.sessionService()
-                        .getSession(aiAgentRegisterVO.getAppName(), userId, sessionId, Optional.empty())
-                        .blockingGet();
-                if (session != null) {
-                    session.state().put("terminalSessionId", value);
-                }
-            });
-        }
-
-        Content userMsg = Content.fromParts(Part.fromText(message));
-
-        return responseEvents(aiAgentRegisterVO, runner.runAsync(userId, sessionId, userMsg, streamRunConfig(aiAgentRegisterVO)));
+        }, () -> responseEvents(aiAgentRegisterVO, runner.runAsync(userId, sessionId,
+                    Content.fromParts(Part.fromText(message)), streamRunConfig(aiAgentRegisterVO)))
+                    .doFinally(SshExecuteAdkTool::clearCurrentTerminalSession));
     }
 
     /**

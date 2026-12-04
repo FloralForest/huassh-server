@@ -9,6 +9,8 @@ ai:
             agent-name: 问答智能体
             agent-desc: 问答智能体
           module:
+            # 普通问答只使用联网搜索，不装配服务器执行工具。
+            ssh-tools-enabled: false
             ai-api:
               base-url: "${AI_API_BASE_URL:https://apis.itedus.cn}"
               api-key: ${AI_API_KEY}
@@ -24,11 +26,6 @@ ai:
                     request-timeout: 500000
                 - local:
                     name: myToolCallbackProvider
-              tool-skills-list:
-                - type: resource
-                  path: agent/skills
-
-#                - type: directory
             agents:
               - name: onlyAgent
                 description: 执行百度搜索
