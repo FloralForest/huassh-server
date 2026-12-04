@@ -112,6 +112,8 @@ public class SubAgentDispatchTool extends BaseTool {
 
         String parentInvocationId = toolContext != null ? toolContext.invocationId() : null;
         String parentSessionId = toolContext != null ? toolContext.sessionId() : null;
+        var actor = SshSessionContextRegistry.actor(toolContext);
+        String childUserId = SshSessionContextRegistry.childUser(actor, parentSessionId);
         String functionCallId = toolContext != null
                 ? toolContext.functionCallId().orElse("call_" + invocationId)
                 : "call_" + invocationId;
@@ -120,6 +122,7 @@ public class SubAgentDispatchTool extends BaseTool {
 
         // 子 Agent 使用独立 Runner，必须显式复制终端会话状态，否则异步线程无法找到 SSH 终端。
         Map<String, Object> childState = new HashMap<>();
+        childState.put("accessLease", actor.lease());
         String terminalSessionId = null;
         if (toolContext != null) {
             Object stateTerminalSessionId = toolContext.state().get("terminalSessionId");
@@ -136,8 +139,9 @@ public class SubAgentDispatchTool extends BaseTool {
         }
         SshExecuteAdkTool.setCurrentSourceAgent(subAgent.name());
 
-        return runner.runAsync("subagent-user", "subagent-" + invocationId, content, runConfig, childState)
+        return runner.runAsync(childUserId, "subagent-" + invocationId, content, runConfig, childState)
                 .doOnNext(event -> {
+                    cn.bugstack.ai.types.security.Access.lease(actor.lease());
                     if (agentEventPublisher != null) {
                         publishEvent(parentInvocationId, parentSessionId, event);
                     }
@@ -203,7 +207,7 @@ public class SubAgentDispatchTool extends BaseTool {
      * 按父 invocation 优先、业务会话次之的方式路由事件；两者均不可用时保守兜底。
      */
     private void publishEvent(String parentInvocationId, String parentSessionId, Event event) {
-        // 合成事件使用父 invocation/session 路由；无法获取父上下文时只投递到唯一活跃 SSE 会话。
+        // 合成事件使用父 invocation/session 路由；缺少上下文时由发布器丢弃，不能猜测其他在线用户。
         if (parentInvocationId != null && !parentInvocationId.isBlank()) {
             agentEventPublisher.publish(parentInvocationId, parentSessionId, event, true);
         } else {

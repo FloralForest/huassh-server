@@ -33,6 +33,9 @@ public interface IChatService {
 
     boolean requiresTerminal(String agentId);
 
+    /** 必须在注册事件监听器或提交异步任务之前确认会话归属。 */
+    void requireSession(String agentId, String userId, String sessionId);
+
     /** 从服务端能力配置决定是否允许绑定；不相信页面提交的智能体名称。 */
     String resolveTerminal(String agentId, String terminalSessionId);
 

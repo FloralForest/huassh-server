@@ -1,5 +1,7 @@
 package cn.bugstack.ai.trigger.http;
 
+import cn.bugstack.ai.types.security.Access;
+
 import cn.bugstack.ai.api.dto.SshConnectionRequestDTO;
 import cn.bugstack.ai.api.dto.SshConnectionResponseDTO;
 import cn.bugstack.ai.api.response.Response;
@@ -23,11 +25,9 @@ import java.util.stream.Collectors;
 @Slf4j
 @RestController
 @RequestMapping("/api/v1/ssh")
-@CrossOrigin(origins = "*")
 public class SshConnectionController implements cn.bugstack.ai.api.ISshConnectionService {
 
     // 现有 HTTP 接口未携带用户身份，沿用本机工作台的默认用户。
-    private static final String LOCAL_USER = "default";
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     @Resource
@@ -103,7 +103,7 @@ public class SshConnectionController implements cn.bugstack.ai.api.ISshConnectio
     public Response<Void> deleteConnection(@RequestParam("connectionId") String connectionId) {
         try {
             log.info("删除SSH连接 connectionId={}", connectionId);
-            sshConnectionDomainService.deleteConnection(LOCAL_USER, connectionId);
+            sshConnectionDomainService.deleteConnection(Access.userId(), connectionId);
 
             return Response.<Void>builder()
                     .code(ResponseCode.SUCCESS.getCode())
@@ -129,7 +129,7 @@ public class SshConnectionController implements cn.bugstack.ai.api.ISshConnectio
     public Response<SshConnectionResponseDTO> getConnection(@RequestParam("connectionId") String connectionId) {
         try {
             log.info("查询SSH连接 connectionId={}", connectionId);
-            SshConnectionEntity entity = sshConnectionDomainService.getConnection(LOCAL_USER, connectionId);
+            SshConnectionEntity entity = sshConnectionDomainService.getConnection(Access.userId(), connectionId);
 
             if (entity == null) {
                 return Response.<SshConnectionResponseDTO>builder()
@@ -157,13 +157,14 @@ public class SshConnectionController implements cn.bugstack.ai.api.ISshConnectio
     public Response<List<SshConnectionResponseDTO>> getConnectionList(@RequestParam(value = "userId", defaultValue = "default") String userId) {
         try {
             log.info("查询SSH连接列表 userId={}", userId);
-            List<SshConnectionEntity> entities = sshConnectionDomainService.getConnectionList(userId);
+            String owner = Access.userId(); // 请求参数不能决定数据归属。
+            List<SshConnectionEntity> entities = sshConnectionDomainService.getConnectionList(owner);
 
             // 同步实际的连接状态
             List<SshConnectionResponseDTO> dtoList = entities.stream()
                     .map(entity -> {
                         // 检查实际的 SSH 连接状态
-                        boolean actuallyConnected = sshConnectionDomainService.isConnected(userId, entity.getConnectionId());
+                        boolean actuallyConnected = sshConnectionDomainService.isConnected(owner, entity.getConnectionId());
                         if (actuallyConnected && entity.getStatus() != ConnectionStatusEnum.CONNECTED) {
                             entity.setStatus(ConnectionStatusEnum.CONNECTED);
                         } else if (!actuallyConnected && entity.getStatus() == ConnectionStatusEnum.CONNECTED) {
@@ -192,7 +193,7 @@ public class SshConnectionController implements cn.bugstack.ai.api.ISshConnectio
     public Response<Void> connect(@RequestParam("connectionId") String connectionId) {
         try {
             log.info("建立SSH连接 connectionId={}", connectionId);
-            boolean success = sshConnectionDomainService.connect(LOCAL_USER, connectionId);
+            boolean success = sshConnectionDomainService.connect(Access.userId(), connectionId);
 
             if (success) {
                 return Response.<Void>builder()
@@ -225,7 +226,7 @@ public class SshConnectionController implements cn.bugstack.ai.api.ISshConnectio
     public Response<Void> disconnect(@RequestParam("connectionId") String connectionId) {
         try {
             log.info("断开SSH连接 connectionId={}", connectionId);
-            sshConnectionDomainService.disconnect(LOCAL_USER, connectionId);
+            sshConnectionDomainService.disconnect(Access.userId(), connectionId);
 
             return Response.<Void>builder()
                     .code(ResponseCode.SUCCESS.getCode())
@@ -252,7 +253,7 @@ public class SshConnectionController implements cn.bugstack.ai.api.ISshConnectio
     @RequestMapping(value = "check_connection", method = RequestMethod.GET)
     public Response<Integer> checkConnection(@RequestParam("connectionId") String connectionId) {
         try {
-            ConnectionStatusEnum status = sshConnectionDomainService.checkAndRefreshStatus(LOCAL_USER, connectionId);
+            ConnectionStatusEnum status = sshConnectionDomainService.checkAndRefreshStatus(Access.userId(), connectionId);
             return Response.<Integer>builder()
                     .code(ResponseCode.SUCCESS.getCode())
                     .info(ResponseCode.SUCCESS.getInfo())
@@ -280,7 +281,7 @@ public class SshConnectionController implements cn.bugstack.ai.api.ISshConnectio
                 .authType(dto.getAuthType() != null ? AuthTypeEnum.fromCode(dto.getAuthType()) : AuthTypeEnum.PASSWORD)
                 .password(dto.getPassword())
                 .privateKey(dto.getPrivateKey())
-                .userId(dto.getUserId())
+                .userId(Access.userId())
                 .build();
     }
 

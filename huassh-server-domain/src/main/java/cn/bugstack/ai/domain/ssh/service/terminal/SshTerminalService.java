@@ -4,6 +4,9 @@ import cn.bugstack.ai.domain.ssh.adapter.port.ISshSessionPort;
 import cn.bugstack.ai.domain.ssh.adapter.port.ITerminalSessionPort;
 import cn.bugstack.ai.domain.ssh.model.entity.TerminalSessionEntity;
 import cn.bugstack.ai.domain.ssh.service.ISshTerminalService;
+import cn.bugstack.ai.domain.ssh.adapter.repository.ISshConnectionRepository;
+import cn.bugstack.ai.types.security.Access;
+import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -22,6 +25,22 @@ public class SshTerminalService implements ISshTerminalService {
     private final ISshSessionPort sshSessionService;
     private final ITerminalSessionPort terminalSessionService;
 
+    @Resource private ISshConnectionRepository connections;
+
+    private void requireOwner(TerminalSessionEntity entity) {
+        var actor = Access.require();
+        if (entity == null || !actor.id().equals(entity.getOwnerId()) || !actor.lease().equals(entity.getLoginLease())
+                || connections.queryConnectionById(actor.id(), entity.getConnectionId()) == null)
+            throw new SecurityException("终端不存在或无权访问");
+    }
+
+    /** 仅注销监听器调用；不走失效身份，也不影响其他登录创建的终端。 */
+    public void closeLogin(String lease) {
+        sessionCache.forEach((id, entity) -> {
+            if (lease.equals(entity.getLoginLease()) && sessionCache.remove(id, entity)) terminalSessionService.closeSession(id);
+        });
+    }
+
     /** 会话ID -> 终端会话实体 映射 */
     private final Map<String, TerminalSessionEntity> sessionCache = new ConcurrentHashMap<>();
 
@@ -33,6 +52,8 @@ public class SshTerminalService implements ISshTerminalService {
 
     @Override
     public TerminalSessionEntity openTerminal(String connectionId, int cols, int rows) {
+        var actor = Access.require();
+        if (connections.queryConnectionById(actor.id(), connectionId) == null) throw new SecurityException("连接不存在或无权访问");
         log.info("打开终端会话 connectionId={} cols={} rows={}", connectionId, cols, rows);
 
         // 1. 检查SSH连接是否已建立
@@ -56,6 +77,7 @@ public class SshTerminalService implements ISshTerminalService {
         TerminalSessionEntity entity = TerminalSessionEntity.builder()
                 .sessionId(sessionId)
                 .connectionId(connectionId)
+                .ownerId(actor.id()).loginLease(actor.lease())
                 .cols(cols)
                 .rows(rows)
                 .status(1)
@@ -75,6 +97,7 @@ public class SshTerminalService implements ISshTerminalService {
 
         // 1. 校验会话
         TerminalSessionEntity entity = sessionCache.get(sessionId);
+        requireOwner(entity);
         if (entity == null || !entity.isActive()) {
             throw new IllegalArgumentException("终端会话不存在或已关闭");
         }
@@ -96,6 +119,7 @@ public class SshTerminalService implements ISshTerminalService {
         log.debug("调整终端大小 sessionId={} cols={} rows={}", sessionId, cols, rows);
 
         TerminalSessionEntity entity = sessionCache.get(sessionId);
+        requireOwner(entity);
         if (entity == null || !entity.isActive()) {
             throw new IllegalArgumentException("终端会话不存在或已关闭");
         }
@@ -109,14 +133,18 @@ public class SshTerminalService implements ISshTerminalService {
 
     @Override
     public TerminalSessionEntity getTerminalSession(String sessionId) {
-        return sessionCache.get(sessionId);
+        var entity = sessionCache.get(sessionId);
+        if (entity != null) requireOwner(entity);
+        return entity;
     }
 
     @Override
     public void closeTerminal(String sessionId) {
         log.info("关闭终端会话 sessionId={}", sessionId);
 
-        TerminalSessionEntity entity = sessionCache.remove(sessionId);
+        TerminalSessionEntity entity = sessionCache.get(sessionId);
+        if (entity != null) requireOwner(entity);
+        sessionCache.remove(sessionId);
         if (entity != null) {
             terminalSessionService.closeSession(sessionId);
             log.info("终端会话已关闭 sessionId={}", sessionId);
@@ -127,6 +155,7 @@ public class SshTerminalService implements ISshTerminalService {
     public boolean sessionExists(String sessionId) {
         // 先查域层缓存，再委托基础设施层校验 channel 真实连通性
         TerminalSessionEntity entity = sessionCache.get(sessionId);
+        if (entity != null) requireOwner(entity);
         if (entity == null || !entity.isActive()) {
             return false;
         }
@@ -136,6 +165,7 @@ public class SshTerminalService implements ISshTerminalService {
     @Override
     public String readTerminal(String sessionId) {
         TerminalSessionEntity entity = sessionCache.get(sessionId);
+        requireOwner(entity);
         if (entity == null || !entity.isActive()) {
             throw new IllegalArgumentException("终端会话不存在或已关闭");
         }
@@ -145,6 +175,7 @@ public class SshTerminalService implements ISshTerminalService {
     @Override
     public void writeTerminal(String sessionId, String input) {
         TerminalSessionEntity entity = sessionCache.get(sessionId);
+        requireOwner(entity);
         if (entity == null || !entity.isActive()) {
             throw new IllegalArgumentException("终端会话不存在或已关闭");
         }

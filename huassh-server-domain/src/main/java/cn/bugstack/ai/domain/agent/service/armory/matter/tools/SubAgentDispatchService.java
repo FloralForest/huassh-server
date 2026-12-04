@@ -142,15 +142,19 @@ public class SubAgentDispatchService {
                     RunConfig runConfig = RunConfig.builder().autoCreateSession(true).build();
                     // 子 Runner 的 terminalSessionId 通过初始状态显式透传，避免线程切换后丢失 SSH 上下文。
                     Map<String, Object> childState = new HashMap<>();
+                    var actor = cn.bugstack.ai.types.security.Access.lease(context.getAccessLease());
+                    childState.put("accessLease", actor.lease());
+                    String childUserId = SshSessionContextRegistry.childUser(actor, context.getParentSessionKey());
                     if (context.getTerminalSessionId() != null) {
                         childState.put("terminalSessionId", context.getTerminalSessionId());
                     }
 
                     List<Event> events = new ArrayList<>();
-                    runner.runAsync("subagent-user", "subagent-" + invocationId + "-" + attempt,
+                    runner.runAsync(childUserId, "subagent-" + invocationId + "-" + attempt,
                                     content, runConfig, childState)
                             .timeout(Optional.ofNullable(task.getTimeoutSeconds()).orElse(120), TimeUnit.SECONDS)
                             .blockingForEach(event -> {
+                                cn.bugstack.ai.types.security.Access.lease(actor.lease());
                                 // 边执行边发布，前端可以实时看到子 Agent 的工具调用，而不是等待任务汇总后一次性返回（否则ui渲染效果就不咋地了，一坨一坨的）。
                                 events.add(event);
                                 if (context.getParentSessionId() != null

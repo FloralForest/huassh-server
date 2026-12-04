@@ -1,5 +1,7 @@
 package cn.bugstack.ai.trigger.http;
 
+import cn.bugstack.ai.types.security.Access;
+
 import cn.bugstack.ai.api.dto.ChatHistoryResponseDTO;
 import cn.bugstack.ai.api.response.Response;
 import cn.bugstack.ai.domain.agent.service.chat.ChatHistoryService;
@@ -18,13 +20,12 @@ import java.util.Set;
 @RestController
 @Profile("dev")
 @RequestMapping(value = "/api/v1/chat", produces = org.springframework.http.MediaType.APPLICATION_JSON_VALUE)
-@CrossOrigin(originPatterns = {"http://localhost:[*]", "http://127.0.0.1:[*]", "http://[::1]:[*]", "http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"})
 public class ChatHistoryController {
     private final ChatHistoryService history;
     public ChatHistoryController(ChatHistoryService history) { this.history = history; }
 
     @ModelAttribute void local(HttpServletRequest request, HttpServletResponse response) {
-        // 当前应用没有登录鉴权，历史先保持本机边界；匿名 userId 不是安全令牌。
+        // 保留本机工作台限制；数据归属仍必须由登录账号派生，客户端 userId 仅为业务范围。
         if (!Set.of("127.0.0.1", "::1", "0:0:0:0:0:0:0:1").contains(request.getRemoteAddr())
                 || !Set.of("localhost", "127.0.0.1", "::1", "[::1]").contains(request.getServerName().toLowerCase(Locale.ROOT)))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
@@ -33,7 +34,7 @@ public class ChatHistoryController {
     @GetMapping("/sessions") public Response<List<ChatHistoryResponseDTO.Session>> sessions(
             @RequestParam("agentId") String agentId, @RequestParam("userId") String userId, @RequestParam(value = "limit", defaultValue = "50") int limit) {
         try {
-            var rows = history.sessions(agentId, userId, limit).stream().map(row -> new ChatHistoryResponseDTO.Session(
+            var rows = history.sessions(agentId, Access.chatUser(userId), limit).stream().map(row -> new ChatHistoryResponseDTO.Session(
                     row.getId(), row.getTitle(), time(row.getUpdatedAt()), row.getMessageCount() == null ? 0 : row.getMessageCount())).toList();
             return Response.<List<ChatHistoryResponseDTO.Session>>builder().code("0000").data(rows).build();
         } catch (IllegalArgumentException error) { return Response.<List<ChatHistoryResponseDTO.Session>>builder().code("0002").info(error.getMessage()).build(); }
@@ -43,7 +44,7 @@ public class ChatHistoryController {
             @RequestParam("agentId") String agentId, @RequestParam("userId") String userId, @RequestParam("sessionId") String sessionId,
             @RequestParam(value = "beforeId", required = false) Long beforeId, @RequestParam(value = "limit", defaultValue = "100") int limit) {
         try {
-            var page = history.messages(agentId, userId, sessionId, beforeId, limit);
+            var page = history.messages(agentId, Access.chatUser(userId), sessionId, beforeId, limit);
             var rows = page.messages().stream().map(row -> new ChatHistoryResponseDTO.Message(row.getId().toString(),
                     row.getRole(), row.getContent(), time(row.getCreatedAt()))).toList();
             return Response.<ChatHistoryResponseDTO.Page>builder().code("0000")

@@ -2,6 +2,7 @@ package cn.bugstack.ai.domain.agent.service.armory.matter.tools;
 
 import cn.bugstack.ai.domain.agent.service.event.AgentEventPublisher;
 import cn.bugstack.ai.domain.ssh.service.ISshTerminalService;
+import cn.bugstack.ai.types.security.Access;
 import com.google.adk.events.Event;
 import com.google.adk.tools.Annotations.Schema;
 import com.google.adk.tools.ToolContext;
@@ -139,7 +140,6 @@ public class SshExecuteAdkTool {
                 Thread.currentThread().getName(), terminalSessionId, command);
 
         String toolInvocationId = "tool-" + UUID.randomUUID();
-        publishToolEvent(terminalSessionId, toolInvocationId, "call", command);
 
         if (terminalSessionId == null || terminalSessionId.isEmpty()) {
             log.warn("[executeCommand] 终端会话ID为空，无法执行命令");
@@ -153,16 +153,15 @@ public class SshExecuteAdkTool {
         }
 
         // 检查会话是否存在
-        if (!sshTerminalService.sessionExists(terminalSessionId)) {
-            log.warn("[executeCommand] 终端会话不存在: {}", terminalSessionId);
-            Map<String, Object> result = Map.of(
-                    "success", false,
-                    "output", "SSH 终端会话不存在或已关闭: " + terminalSessionId,
-                    "command", command
-            );
-            publishToolEvent(terminalSessionId, toolInvocationId, "response", result);
-            return result;
-        }
+        Access.Actor actor;
+        try {
+            actor = SshSessionContextRegistry.actor(toolContext);
+            if (!Access.as(actor, () -> sshTerminalService.sessionExists(terminalSessionId))) {
+                return Map.of("success", false, "output", "SSH 终端会话不存在或已关闭");
+            }
+        } catch (SecurityException denied) { return Map.of("success", false, "output", "登录或终端权限已失效"); }
+        // 归属校验通过才发布事件，不能把越权请求的命令投递到别人的终端聊天。
+        publishToolEvent(terminalSessionId, toolInvocationId, "call", command);
 
         // 危险命令检测
         if (DANGEROUS_PATTERN.matcher(command).find()) {
@@ -179,7 +178,7 @@ public class SshExecuteAdkTool {
             log.info("SSH 执行命令: session={}, command={}", terminalSessionId, command);
 
             // 执行命令
-            String output = sshTerminalService.executeCommand(terminalSessionId, command);
+            String output = Access.as(actor, () -> sshTerminalService.executeCommand(terminalSessionId, command));
 
             log.info("SSH 命令执行完成: outputLength={}, output={}",
                     output.length(), output.length() > 300 ? output.substring(0, 300) + "..." : output);

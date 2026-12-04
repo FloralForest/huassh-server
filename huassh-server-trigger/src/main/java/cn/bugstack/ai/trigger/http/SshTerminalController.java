@@ -1,5 +1,7 @@
 package cn.bugstack.ai.trigger.http;
 
+import cn.bugstack.ai.types.security.Access;
+
 import cn.bugstack.ai.api.dto.*;
 import cn.bugstack.ai.api.response.Response;
 import cn.bugstack.ai.domain.ssh.model.entity.TerminalSessionEntity;
@@ -24,8 +26,6 @@ import java.util.Set;
 @RestController
 @Profile("dev")
 @RequestMapping("/api/v1/ssh/terminal")
-@CrossOrigin(originPatterns = {"http://localhost:[*]", "http://127.0.0.1:[*]", "http://[::1]:[*]",
-        "http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"})
 public class SshTerminalController implements cn.bugstack.ai.api.ISshTerminalService {
     private static final Set<String> LOCAL_HOSTS = Set.of("localhost", "127.0.0.1", "::1", "[::1]");
     private static final Set<String> LOOPBACK_ADDRESSES = Set.of("127.0.0.1", "::1", "0:0:0:0:0:0:0:1");

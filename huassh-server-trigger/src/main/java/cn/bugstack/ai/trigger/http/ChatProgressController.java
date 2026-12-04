@@ -1,5 +1,7 @@
 package cn.bugstack.ai.trigger.http;
 
+import cn.bugstack.ai.types.security.Access;
+
 import cn.bugstack.ai.api.dto.ChatRequestDTO;
 import cn.bugstack.ai.domain.agent.service.IChatService;
 import cn.bugstack.ai.types.exception.AppException;
@@ -28,7 +30,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Slf4j
 @RestController
 @RequestMapping("/api/v1")
-@CrossOrigin(origins = "*")
 public class ChatProgressController {
     private static final MediaType NDJSON = new MediaType("application", "x-ndjson", StandardCharsets.UTF_8);
     private final IChatService chatService;
@@ -45,6 +46,9 @@ public class ChatProgressController {
 
     @PostMapping(value = "/chat_progress", produces = "application/x-ndjson")
     public ResponseEntity<ResponseBodyEmitter> chatProgress(@RequestBody ChatRequestDTO request) {
+        var actor = Access.require();
+        request.setUserId(Access.chatUser(request.getUserId()));
+        chatService.requireSession(request.getAgentId(), request.getUserId(), request.getSessionId());
         // 独立接口，不改变旧 chat JSON 或 chat_stream SSE 的格式和超时。
         ResponseBodyEmitter emitter = new ResponseBodyEmitter(16 * 60_000L);
         AtomicBoolean closed = new AtomicBoolean();
@@ -52,7 +56,7 @@ public class ChatProgressController {
         FutureTask<Void> task = new FutureTask<>(() -> {
             // 业务池仍用原策略；CallerRuns 饱和时不能让 MVC 线程等待整轮绘图。
             if (Thread.currentThread() == requestThread) fail(emitter, closed);
-            else run(request, emitter, closed);
+            else Access.run(actor, () -> run(request, emitter, closed));
             return null;
         });
         Runnable cancel = () -> {
@@ -124,6 +128,7 @@ public class ChatProgressController {
     }
 
     private void send(ResponseBodyEmitter emitter, AtomicBoolean closed, Map<String, Object> payload) {
+        Access.require(); // 租约在退出/过期后失效，不再把后台结果交给旧页面。
         if (closed.get()) throw new UncheckedIOException(new IOException("Progress connection closed"));
         try {
             synchronized (emitter) {

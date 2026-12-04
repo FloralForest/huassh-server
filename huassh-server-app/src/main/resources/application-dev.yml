@@ -2,8 +2,17 @@ server:
   # 本地工作台独立于 AI-Agent-Scaffold 的 8091 端口。
   address: ${SERVER_ADDRESS:127.0.0.1}
   port: ${SERVER_PORT:8092}
+  servlet:
+    session:
+      cookie:
+        http-only: true
+        same-site: lax
+        secure: ${HUASSH_COOKIE_SECURE:false}
 
 huassh:
+  auth:
+    # 仅供面试演示：普通测试用户 admin/admin；唯一管理员由后端固定为 huayvshu/huayvshu。
+    test-account-enabled: ${HUASSH_TEST_ACCOUNT_ENABLED:true}
   ssh:
     # 仅在保存或解密 SSH 凭据时需要密钥，不提供明文默认值。
     secret-key: "${HUASSH_SECRET_KEY:}"

@@ -1,6 +1,7 @@
 package cn.bugstack.ai.infrastructure.dao;
 
 import cn.bugstack.ai.infrastructure.dao.jooq.tables.records.SshConnectionRecord;
+import cn.bugstack.ai.domain.ssh.model.valobj.ServerOverview;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Record;
@@ -15,6 +16,7 @@ import java.util.Optional;
 
 import static cn.bugstack.ai.infrastructure.dao.jooq.Tables.SSH_CONNECTION;
 import static cn.bugstack.ai.infrastructure.dao.jooq.Tables.SSH_CONNECTION_CONFIG;
+import static org.jooq.impl.DSL.*;
 
 @Repository
 @Profile("dev")
@@ -66,6 +68,20 @@ public class SshConnectionDao {
 
     public List<SshConnectionRecord> findDetailsByUser(String userId) {
         return selectDetails(visibleTo(userId)).fetch(row -> row.into(SSH_CONNECTION));
+    }
+
+    public List<ServerOverview> findServerOverview() {
+        var c = SSH_CONNECTION;
+        var user = table(name("app_user")).as("owner");
+        var ownerName = field(name("owner", "username"), String.class).as("owner_name");
+        // 显式选摘要字段，不读凭据；左连接保留旧 default 或所属账号缺失的历史记录。
+        return dsl.select(c.CONNECTION_ID, c.CONNECTION_NAME, c.HOST, c.PORT, c.USERNAME,
+                        c.STATUS, c.USER_ID, ownerName)
+                .from(c).leftJoin(user).on(field(name("owner", "id"), String.class).eq(c.USER_ID))
+                .where(c.DELETED.eq((byte) 0)).orderBy(c.CREATED_AT.desc(), c.ID.desc())
+                .fetch(row -> new ServerOverview(row.get(c.CONNECTION_ID), row.get(c.CONNECTION_NAME),
+                        row.get(c.HOST), row.get(c.PORT), row.get(c.USERNAME),
+                        row.get(c.STATUS) == null ? 0 : row.get(c.STATUS).intValue(), row.get(c.USER_ID), row.get(ownerName)));
     }
 
     public Optional<SshConnectionRecord> findForAuth(String userId, String connectionId) {

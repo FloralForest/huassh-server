@@ -23,6 +23,10 @@ public class TerminalSessionEntity {
     /** SSH连接ID */
     private String connectionId;
 
+    /** 由已认证登录态写入，不能从请求体或模型参数指定。 */
+    private String ownerId;
+    private String loginLease;
+
     /** 终端列数 */
     private int cols;
 

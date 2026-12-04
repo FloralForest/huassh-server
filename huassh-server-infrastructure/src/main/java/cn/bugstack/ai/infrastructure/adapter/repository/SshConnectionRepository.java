@@ -5,6 +5,7 @@ import cn.bugstack.ai.domain.ssh.model.entity.SshConnectionConfigEntity;
 import cn.bugstack.ai.domain.ssh.model.entity.SshConnectionEntity;
 import cn.bugstack.ai.domain.ssh.model.valobj.AuthTypeEnum;
 import cn.bugstack.ai.domain.ssh.model.valobj.ConnectionStatusEnum;
+import cn.bugstack.ai.domain.ssh.model.valobj.ServerOverview;
 import cn.bugstack.ai.infrastructure.dao.SshConnectionConfigDao;
 import cn.bugstack.ai.infrastructure.dao.SshConnectionDao;
 import cn.bugstack.ai.infrastructure.dao.jooq.tables.records.SshConnectionConfigRecord;
@@ -100,6 +101,10 @@ public class SshConnectionRepository implements ISshConnectionRepository {
         return connectionDao.findDetailsByUser(userId).stream()
                 .map(this::toEntity)
                 .toList();
+    }
+
+    @Override public List<ServerOverview> queryServerOverview() {
+        return connectionDao.findServerOverview();
     }
 
     @Override

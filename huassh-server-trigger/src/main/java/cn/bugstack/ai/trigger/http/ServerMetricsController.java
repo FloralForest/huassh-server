@@ -1,5 +1,7 @@
 package cn.bugstack.ai.trigger.http;
 
+import cn.bugstack.ai.types.security.Access;
+
 import cn.bugstack.ai.api.dto.ServerMetricsResponseDTO;
 import cn.bugstack.ai.api.dto.ServerDetailsResponseDTO;
 import cn.bugstack.ai.api.response.Response;
@@ -21,8 +23,6 @@ import java.util.Set;
 @RestController
 @Profile("dev")
 @RequestMapping("/api/v1/ssh/metrics")
-@CrossOrigin(originPatterns = {"http://localhost:[*]", "http://127.0.0.1:[*]", "http://[::1]:[*]",
-        "http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"})
 public class ServerMetricsController {
     private final ServerMetricsService service;
 
@@ -42,7 +42,7 @@ public class ServerMetricsController {
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
     public Response<ServerMetricsResponseDTO> collect(@RequestParam("connectionId") String connectionId) {
         try {
-            var value = service.collect("default", connectionId);
+            var value = service.collect(Access.userId(), connectionId);
             var disk = value.disk();
             var dto = new ServerMetricsResponseDTO(value.sampledAt(), value.hostname(), value.system(), value.cpuCores(),
                     value.cpuUsage(), new ServerMetricsResponseDTO.Memory(value.memory().totalBytes(), value.memory().usedBytes()),
@@ -64,7 +64,7 @@ public class ServerMetricsController {
     @GetMapping(value = "/details", produces = MediaType.APPLICATION_JSON_VALUE)
     public Response<ServerDetailsResponseDTO> details(@RequestParam("connectionId") String connectionId) {
         try {
-            var value = service.collectDetails("default", connectionId);
+            var value = service.collectDetails(Access.userId(), connectionId);
             // 与基础接口一样显式映射，不能直接序列化原始进程数据或连接实体。
             var mounts = value.mounts().stream().map(item -> {
                 var space = item.space();

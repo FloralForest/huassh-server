@@ -1,5 +1,7 @@
 package cn.bugstack.ai.domain.agent.service.chat;
 
+import cn.bugstack.ai.types.security.Access;
+
 import cn.bugstack.ai.domain.agent.adapter.repository.IChatHistoryRepository;
 import cn.bugstack.ai.domain.agent.model.entity.ChatCommandEntity;
 import cn.bugstack.ai.domain.agent.model.entity.ChatMessageEntity;
@@ -103,6 +105,17 @@ public class ChatService implements IChatService {
         throw new IllegalArgumentException("智能体配置不存在。");
     }
 
+    @Override public void requireSession(String agentId, String userId, String sessionId) {
+        ChatHistoryService.id(agentId); ChatHistoryService.id(userId); ChatHistoryService.id(sessionId);
+        var registered = defaultArmoryFactory.getAiAgentRegisterVO(agentId);
+        if (registered == null) throw new SecurityException("会话不存在或无权访问");
+        var runner = registered.getRunner();
+        if (!(runner instanceof InMemoryRunner)) { chatHistoryService.requireOwner(agentId, userId, sessionId); return; }
+        // 绘图 Runner 的 sessionService 同样按后端派生的账号范围查找，不能只凭 sessionId 继续会话。
+        if (runner.sessionService().getSession(registered.getAppName(), userId, sessionId, Optional.empty()).blockingGet() == null)
+            throw new SecurityException("会话不存在或无权访问");
+    }
+
     @Override public String resolveTerminal(String agentId, String terminalSessionId) {
         if (!requiresTerminal(agentId)) return null;
         if (terminalSessionId == null || terminalSessionId.isBlank() || !sshTerminalService.sessionExists(terminalSessionId))
@@ -192,6 +205,7 @@ public class ChatService implements IChatService {
 
     @Override
     public List<String> handleMessage(String agentId, String userId, String sessionId, String message) {
+        requireSession(agentId, userId, sessionId);
 
         AiAgentRegisterVO aiAgentRegisterVO = defaultArmoryFactory.getAiAgentRegisterVO(agentId);
 
@@ -202,7 +216,8 @@ public class ChatService implements IChatService {
         Runner runner = aiAgentRegisterVO.getRunner();
 
         Content userMsg = Content.fromParts(Part.fromText(message));
-        Flowable<Event> events = runner.runAsync(userId, sessionId, userMsg);
+        var actor = attachLogin(runner, aiAgentRegisterVO.getAppName(), userId, sessionId);
+        Flowable<Event> events = runner.runAsync(userId, sessionId, userMsg).doOnNext(event -> Access.lease(actor.lease()));
 
         return collectOutputs(aiAgentRegisterVO, events);
     }
@@ -210,6 +225,7 @@ public class ChatService implements IChatService {
     @Override
     public List<String> handleMessageWithProgress(String agentId, String userId, String sessionId, String message,
                                                   Runnable onAccepted, Consumer<ChatProgress> onProgress) {
+        requireSession(agentId, userId, sessionId);
         requireProgressText(agentId, "agentId", 128);
         requireProgressText(userId, "userId", 128);
         requireProgressText(sessionId, "sessionId", 128);
@@ -228,6 +244,8 @@ public class ChatService implements IChatService {
         if (session == null) {
             throw new AppException(ResponseCode.ILLEGAL_PARAMETER.getCode(), "会话不存在或已失效，请新建对话");
         }
+        var actor = Access.require();
+        session.state().put("accessLease", actor.lease());
         String author = registered.getResponseAgentName();
         if (author == null || author.isBlank()) {
             if (!(registered.getRunner().agent() instanceof LlmAgent)) {
@@ -245,6 +263,7 @@ public class ChatService implements IChatService {
             String finalAuthor = author;
             // 只在 Runner 之后过滤；内部节点仍完整执行并更新状态，不能向页面发送其正文。
             return collectDisplayText(registered.getRunner().runAsync(userId, sessionId, userMsg, observer.config())
+                    .doOnNext(event -> Access.lease(actor.lease()))
                     .filter(event -> finalAuthor.equals(event.author()) && event.finalResponse()));
         } finally {
             progressRuns.remove(key);
@@ -258,6 +277,15 @@ public class ChatService implements IChatService {
         if (value.length() > maxLength) {
             throw new AppException(ResponseCode.ILLEGAL_PARAMETER.getCode(), field + "超出长度限制");
         }
+    }
+
+    /** JSON 和旧 SSE 入口也要给异步工具提供真实登录租约，不能依赖 HTTP 线程。 */
+    private Access.Actor attachLogin(Runner runner, String appName, String userId, String sessionId) {
+        var actor = Access.require();
+        var session = runner.sessionService().getSession(appName, userId, sessionId, Optional.empty()).blockingGet();
+        if (session == null) throw new SecurityException("会话不存在或无权访问");
+        session.state().put("accessLease", actor.lease());
+        return actor;
     }
 
     private Flowable<Event> responseEvents(AiAgentRegisterVO registered, Flowable<Event> events) {
@@ -311,6 +339,7 @@ public class ChatService implements IChatService {
 
     @Override
     public Flowable<Event> handleMessageStream(String agentId, String userId, String sessionId, String message) {
+        requireSession(agentId, userId, sessionId);
         AiAgentRegisterVO aiAgentRegisterVO = defaultArmoryFactory.getAiAgentRegisterVO(agentId);
 
         if (null == aiAgentRegisterVO) {
@@ -320,7 +349,9 @@ public class ChatService implements IChatService {
         Runner runner = aiAgentRegisterVO.getRunner();
 
         Content userMsg = Content.fromParts(Part.fromText(message));
-        return responseEvents(aiAgentRegisterVO, runner.runAsync(userId, sessionId, userMsg, streamRunConfig(aiAgentRegisterVO)));
+        var actor = attachLogin(runner, aiAgentRegisterVO.getAppName(), userId, sessionId);
+        return responseEvents(aiAgentRegisterVO, runner.runAsync(userId, sessionId, userMsg, streamRunConfig(aiAgentRegisterVO)))
+                .doOnNext(event -> Access.lease(actor.lease()));
     }
 
     @Override
@@ -333,8 +364,10 @@ public class ChatService implements IChatService {
 
         Runner runner = aiAgentRegisterVO.getRunner();
         String effectiveTerminal = resolveTerminal(agentId, terminalSessionId);
+        var actor = Access.require();
         return chatHistoryService.archive(agentId, userId, sessionId, message, () -> {
             Session runtime = chatHistoryService.prepare(runner, agentId, userId, sessionId);
+            runtime.state().put("accessLease", actor.lease());
             SshExecuteAdkTool.clearCurrentTerminalSession();
             runtime.state().remove("terminalSessionId");
             if (effectiveTerminal != null) {
@@ -347,6 +380,7 @@ public class ChatService implements IChatService {
             }
         }, () -> responseEvents(aiAgentRegisterVO, runner.runAsync(userId, sessionId,
                     Content.fromParts(Part.fromText(message)), streamRunConfig(aiAgentRegisterVO)))
+                    .doOnNext(event -> Access.lease(actor.lease()))
                     .doFinally(SshExecuteAdkTool::clearCurrentTerminalSession));
     }
 

@@ -7,6 +7,7 @@ import cn.bugstack.ai.domain.ssh.model.entity.SshConnectionEntity;
 import cn.bugstack.ai.domain.ssh.model.valobj.AuthTypeEnum;
 import cn.bugstack.ai.domain.ssh.model.valobj.ConnectionStatusEnum;
 import cn.bugstack.ai.domain.ssh.service.ISshConnectionService;
+import cn.bugstack.ai.types.security.Access;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -27,6 +28,18 @@ public class SshConnectionService implements ISshConnectionService {
 
     /** 记录经本服务建立的连接归属，供仅持有 connectionId 的定时监测器查询。 */
     private final Map<String, String> connectionOwners = new ConcurrentHashMap<>();
+    private final Map<String, String> connectionLeases = new ConcurrentHashMap<>();
+
+    /** 只回收本次登录持有的连接，其他账号或其他登录不会被全局断开。 */
+    public void closeLogin(String lease) {
+        connectionLeases.forEach((id, value) -> {
+            if (lease.equals(value) && connectionLeases.remove(id, value)) {
+                sshSessionService.disconnect(id);
+                String owner = connectionOwners.remove(id);
+                if (owner != null) repository.updateConnectionStatus(owner, id, ConnectionStatusEnum.DISCONNECTED);
+            }
+        });
+    }
 
     public SshConnectionService(ISshConnectionRepository repository, ISshSessionPort sshSessionService) {
         this.repository = repository;
@@ -53,7 +66,7 @@ public class SshConnectionService implements ISshConnectionService {
             entity.setEncrypted(1);
         }
         if (entity.getUserId() == null || entity.getUserId().isBlank()) {
-            entity.setUserId("default");
+            throw new SecurityException("缺少认证用户");
         }
 
         // 4. 保存连接
@@ -75,7 +88,7 @@ public class SshConnectionService implements ISshConnectionService {
         entity.validate();
 
         if (entity.getUserId() == null || entity.getUserId().isBlank()) {
-            entity.setUserId("default");
+            throw new SecurityException("缺少认证用户");
         }
 
         // 2. 检查连接是否存在，并获取原有数据
@@ -106,6 +119,7 @@ public class SshConnectionService implements ISshConnectionService {
         if (repository.deleteConnection(requireUserId(userId), connectionId)) {
             sshSessionService.disconnect(connectionId);
             connectionOwners.remove(connectionId, userId);
+            connectionLeases.remove(connectionId);
             log.info("SSH连接删除成功 connectionId={}", connectionId);
         }
     }
@@ -148,8 +162,10 @@ public class SshConnectionService implements ISshConnectionService {
                 success ? ConnectionStatusEnum.CONNECTED : ConnectionStatusEnum.FAILED);
         if (success) {
             connectionOwners.put(connectionId, userId);
+            connectionLeases.put(connectionId, Access.require().lease());
         } else {
             connectionOwners.remove(connectionId, userId);
+            connectionLeases.remove(connectionId);
         }
 
         return success;
@@ -162,6 +178,7 @@ public class SshConnectionService implements ISshConnectionService {
             sshSessionService.disconnect(connectionId);
             repository.updateConnectionStatus(userId, connectionId, ConnectionStatusEnum.DISCONNECTED);
             connectionOwners.remove(connectionId, userId);
+            connectionLeases.remove(connectionId);
         }
     }
 
@@ -201,6 +218,7 @@ public class SshConnectionService implements ISshConnectionService {
             // 探活只更新状态，不改写连接配置或认证凭据。
             repository.updateConnectionStatus(userId, connectionId, ConnectionStatusEnum.DISCONNECTED);
             connectionOwners.remove(connectionId, userId);
+            connectionLeases.remove(connectionId);
         }
 
         return entity.getStatus();

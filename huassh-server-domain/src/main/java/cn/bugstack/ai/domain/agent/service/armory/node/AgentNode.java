@@ -106,7 +106,7 @@ public class AgentNode extends AbstractArmorySupport {
                     log.info("FunctionTool 创建成功: name={}, declaration={}",
                             sshTool.name(),
                             sshTool.declaration().isPresent() ? sshTool.declaration().get() : "null");
-                    adkTools.add(sshTool);
+                    adkTools.add(new SessionBoundAdkTool(sshTool));
                     log.info("为 Agent [{}] 注册 SSH 执行工具成功", agentConfig.getName());
                 } catch (Exception e) {
                     log.error("创建 SSH ADK 工具失败", e);
@@ -170,17 +170,17 @@ public class AgentNode extends AbstractArmorySupport {
                     throw new IllegalArgumentException(
                             "sub agent not found: " + subAgentName);
                 }
-                adkTools.add(new SubAgentDispatchTool(subAgent, customRunnerFactory, agentEventPublisher));
+                adkTools.add(new SessionBoundAdkTool(new SubAgentDispatchTool(subAgent, customRunnerFactory, agentEventPublisher)));
             }
 
             // 批量派发工具：主 Agent 自行拆解任务列表并发派发 2-11节，agentEventPublisher 推送。前后有好几个地方都要有这个。
-            adkTools.add(new BatchSubAgentDispatchTool(
+            adkTools.add(new SessionBoundAdkTool(new BatchSubAgentDispatchTool(
                     agents.stream().map(AiAgentConfigTableVO.Module.Agent::getName).toList(),
                     dynamicAgentOrchestrator,
-                    agentEventPublisher));
+                    agentEventPublisher)));
 
             // 动态规划派发工具：由独立规划器 LLM 生成任务计划后派发
-            adkTools.add(new DynamicPlanDispatchTool(
+            adkTools.add(new SessionBoundAdkTool(new DynamicPlanDispatchTool(
                     plannerAgentBuilder,
                     dynamicAgentOrchestrator,
                     planParser,
@@ -188,7 +188,7 @@ public class AgentNode extends AbstractArmorySupport {
                     dynamicContext.getOpenAiApi(),
                     modelName,
                     agents.stream().map(AiAgentConfigTableVO.Module.Agent::getName).toList(),
-                    agentEventPublisher));
+                    agentEventPublisher)));
 
             // 和前面node节点里一样，创建智能体
             LlmAgent parentAgent = LlmAgent.builder()

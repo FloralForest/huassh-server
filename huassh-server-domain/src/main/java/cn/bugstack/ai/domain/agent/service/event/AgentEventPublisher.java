@@ -135,17 +135,12 @@ public class AgentEventPublisher implements IAgentEventPublisher {
 
     /**
      * Spring AI 的 ADK ToolConverter 在部分版本中不会注入 ToolContext。
-     * 当工具无法提供父 invocation/session 时，仅在当前存在唯一 SSE 会话时兜底投递，
-     * 避免并发对话之间串流。
+     * 当工具无法提供父 invocation/session 时丢弃事件；唯一在线会话也不能证明归属。
      */
     @Override
     public void publishToOnlyActiveSession(Event event, boolean nested) {
-        if (event == null || sessionListeners.size() != 1) {
-            log.debug("跳过唯一活跃会话兜底 | eventId={} | activeSessionCount={}",
-                    event == null ? null : event.id(), sessionListeners.size());
-            return;
-        }
-        publish(sessionListeners.values().iterator().next(), event, nested, "active-session");
+        // 多用户下“唯一在线会话”也可能属于别人；缺少明确路由时直接丢弃。
+        log.debug("忽略没有明确所属会话的事件");
     }
 
     /**

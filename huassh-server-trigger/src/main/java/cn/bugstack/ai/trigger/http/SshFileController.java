@@ -1,5 +1,7 @@
 package cn.bugstack.ai.trigger.http;
 
+import cn.bugstack.ai.types.security.Access;
+
 import cn.bugstack.ai.api.dto.RemoteDirectoryResponseDTO;
 import cn.bugstack.ai.api.response.Response;
 import cn.bugstack.ai.domain.ssh.service.file.SshFileService;
@@ -20,8 +22,6 @@ import java.util.Set;
 @RestController
 @Profile("dev")
 @RequestMapping("/api/v1/ssh/files")
-@CrossOrigin(originPatterns = {"http://localhost:[*]", "http://127.0.0.1:[*]", "http://[::1]:[*]",
-        "http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"})
 public class SshFileController {
     private final SshFileService service;
 
@@ -42,7 +42,7 @@ public class SshFileController {
     public Response<RemoteDirectoryResponseDTO> list(@RequestParam("connectionId") String connectionId,
                                                     @RequestParam(value = "path", defaultValue = ".") String path) {
         try {
-            var directory = service.list("default", connectionId, path);
+            var directory = service.list(Access.userId(), connectionId, path);
             var dto = new RemoteDirectoryResponseDTO(directory.path(), directory.parent(), directory.entries().stream()
                     .map(entry -> new RemoteDirectoryResponseDTO.Entry(entry.name(), entry.kind(), entry.size())).toList(),
                     directory.truncated());

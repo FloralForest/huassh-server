@@ -132,6 +132,7 @@ public class DynamicPlanDispatchTool extends BaseTool {
                     .parentSessionId(toolContext != null ? toolContext.invocationId() : "unknown")
                     .parentSessionKey(toolContext != null ? toolContext.sessionId() : null)
                     .terminalSessionId(SshSessionContextRegistry.resolve(toolContext))
+                    .accessLease(SshSessionContextRegistry.actor(toolContext).lease())
                     .build();
 
             // 4. 交给编排器按 DAG 并发执行

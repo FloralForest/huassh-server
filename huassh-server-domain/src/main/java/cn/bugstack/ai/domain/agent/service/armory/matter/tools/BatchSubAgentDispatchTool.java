@@ -150,6 +150,7 @@ public class BatchSubAgentDispatchTool extends BaseTool {
                     .parentSessionId(toolContext != null ? toolContext.invocationId() : "unknown")
                     .parentSessionKey(toolContext != null ? toolContext.sessionId() : null)
                     .terminalSessionId(SshSessionContextRegistry.resolve(toolContext))
+                    .accessLease(SshSessionContextRegistry.actor(toolContext).lease())
                     .build();
 
             // 到这开始执行任务计划

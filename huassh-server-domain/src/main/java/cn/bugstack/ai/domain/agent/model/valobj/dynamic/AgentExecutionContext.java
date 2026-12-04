@@ -19,6 +19,9 @@ public class AgentExecutionContext {
      */
     String userId;
 
+    /** 服务端认证租约，跨线程显式传递，不能由工具 JSON 参数提供。 */
+    String accessLease;
+
     /**
      * 发起派发的父 Agent ID（即 ADK 中的 agentName）
      */

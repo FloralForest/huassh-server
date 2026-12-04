@@ -3,6 +3,7 @@ package cn.bugstack.ai.domain.ssh.adapter.repository;
 import cn.bugstack.ai.domain.ssh.model.entity.SshConnectionConfigEntity;
 import cn.bugstack.ai.domain.ssh.model.entity.SshConnectionEntity;
 import cn.bugstack.ai.domain.ssh.model.valobj.ConnectionStatusEnum;
+import cn.bugstack.ai.domain.ssh.model.valobj.ServerOverview;
 
 import java.util.List;
 
@@ -40,6 +41,9 @@ public interface ISshConnectionRepository {
      * 查询用户的所有连接
      */
     List<SshConnectionEntity> queryConnectionListByUserId(String userId);
+
+    /** 仅供管理员只读概览；普通连接详情、执行和写操作仍须校验资源归属。 */
+    List<ServerOverview> queryServerOverview();
 
     /**
      * 保存/更新高级配置

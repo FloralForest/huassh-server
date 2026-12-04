@@ -1,6 +1,7 @@
 package cn.bugstack.ai.domain.agent.service.armory.matter.tools;
 
 import com.google.adk.tools.ToolContext;
+import cn.bugstack.ai.types.security.Access;
 
 import java.util.Map;
 import java.util.Optional;
@@ -13,6 +14,18 @@ import java.util.concurrent.ConcurrentHashMap;
  * 因此派发子 Agent 前必须通过显式上下文恢复终端绑定。
  */
 public final class SshSessionContextRegistry {
+
+    /** 子 Runner 只接收服务端写入的租约；失效或缺失时拒绝执行，不回退到全局用户。 */
+    public static Access.Actor actor(ToolContext context) {
+        if (context != null && context.state().get("accessLease") instanceof String lease) return Access.lease(lease);
+        return Access.require();
+    }
+
+    /** 子任务的记忆按真实账号和父对话派生，不能共用固定的 subagent-user。 */
+    public static String childUser(Access.Actor actor, String parentSessionId) {
+        if (parentSessionId == null || parentSessionId.isBlank()) throw new SecurityException("缺少父会话");
+        return Access.as(actor, () -> Access.chatUser("child:" + parentSessionId));
+    }
 
     /**
      * 按业务会话保存 SSH 终端绑定，供子 Agent 在线程切换后恢复执行环境。

@@ -1,5 +1,7 @@
 package cn.bugstack.ai.trigger.http;
 
+import cn.bugstack.ai.types.security.Access;
+
 import cn.bugstack.ai.api.IAgentService;
 import cn.bugstack.ai.api.dto.*;
 import cn.bugstack.ai.api.response.Response;
@@ -42,7 +44,6 @@ import java.util.stream.Collectors;
 @Slf4j
 @RestController
 @RequestMapping("/api/v1/")
-@CrossOrigin(origins = "*")
 public class AgentServiceController implements IAgentService {
 
     @Resource
@@ -101,6 +102,7 @@ public class AgentServiceController implements IAgentService {
     @RequestMapping(value = "create_session", method = RequestMethod.POST)
     @Override
     public Response<CreateSessionResponseDTO> createSession(@RequestBody CreateSessionRequestDTO requestDTO) {
+        requestDTO.setUserId(Access.chatUser(requestDTO.getUserId()));
         try {
             log.info("创建会话 agentId:{} userId:{}", requestDTO.getAgentId(), requestDTO.getUserId());
             String sessionId = requestDTO.isNewSession()
@@ -130,7 +132,7 @@ public class AgentServiceController implements IAgentService {
         }
     }
 
-    @RequestMapping(value = "create_session", method = RequestMethod.GET)
+    // 创建是写操作，不保留绕过 POST/CSRF 的旧 GET 路由。
     public Response<CreateSessionResponseDTO> createSession(@RequestParam("agentId") String agentId, @RequestParam("userId") String userId) {
         CreateSessionRequestDTO requestDTO = new CreateSessionRequestDTO();
         requestDTO.setAgentId(agentId);
@@ -141,6 +143,7 @@ public class AgentServiceController implements IAgentService {
     @RequestMapping(value = "chat", method = RequestMethod.POST)
     @Override
     public Response<ChatResponseDTO> chat(@RequestBody ChatRequestDTO requestDTO) {
+        requestDTO.setUserId(Access.chatUser(requestDTO.getUserId()));
         try {
             log.info("智能体对话 agentId:{} userId:{}", requestDTO.getAgentId(), requestDTO.getUserId());
             String sessionId = requestDTO.getSessionId();
@@ -148,6 +151,7 @@ public class AgentServiceController implements IAgentService {
                 sessionId = chatService.createSession(requestDTO.getAgentId(), requestDTO.getUserId());
             }
 
+            chatService.requireSession(requestDTO.getAgentId(), requestDTO.getUserId(), sessionId);
             List<String> messages = chatService.handleMessage(requestDTO.getAgentId(), requestDTO.getUserId(), sessionId, requestDTO.getMessage());
 
             ChatResponseDTO responseDTO = new ChatResponseDTO();
@@ -179,6 +183,8 @@ public class AgentServiceController implements IAgentService {
     @RequestMapping(value = "chat_stream", method = RequestMethod.POST, produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     @Override
     public ResponseBodyEmitter chatStream(@RequestBody ChatRequestDTO requestDTO) {
+        var actor = Access.require();
+        requestDTO.setUserId(Access.chatUser(requestDTO.getUserId()));
         try {
             log.info("MVP 流式对话 agentId:{} userId:{} sessionId:{} terminalSessionId:{} message:{}",
                     requestDTO.getAgentId(), requestDTO.getUserId(), requestDTO.getSessionId(),
@@ -195,8 +201,10 @@ public class AgentServiceController implements IAgentService {
             String terminalSessionId = chatService.resolveTerminal(requestDTO.getAgentId(), requestDTO.getTerminalSessionId());
 
             String finalSessionId = sessionId;
+            // 验证必须早于 bind/register，防止别人用你的 sessionId 替换事件监听器。
+            chatService.requireSession(requestDTO.getAgentId(), requestDTO.getUserId(), finalSessionId);
             chatService.bindTerminalSession(finalSessionId, terminalSessionId);
-            new Thread(() -> {
+            new Thread(() -> Access.run(actor, () -> {
                 ObjectMapper objectMapper = new ObjectMapper();
                 java.util.concurrent.atomic.AtomicBoolean streaming = new java.util.concurrent.atomic.AtomicBoolean(true);
                 Thread heartbeatThread = new Thread(() -> {
@@ -248,6 +256,7 @@ public class AgentServiceController implements IAgentService {
                     Consumer<AgentEventPublisher.PublishedEvent> nestedEventConsumer = publishedEvent -> {
                         synchronized (streamLock) {
                             try {
+                                Access.lease(actor.lease());
                                 Event nestedEvent = publishedEvent.event();
                                 registerInvocationListener(
                                         nestedEvent,
@@ -396,7 +405,7 @@ public class AgentServiceController implements IAgentService {
                     heartbeatThread.interrupt();
                     SshExecuteAdkTool.clearCurrentTerminalSession();
                 }
-            }, "mvp-stream-" + sessionId).start();
+            }), "mvp-stream-" + sessionId).start();
 
             return emitter;
 
@@ -533,6 +542,8 @@ public class AgentServiceController implements IAgentService {
         EventActions actions = event.actions();
         if (actions != null && !actions.stateDelta().isEmpty() && event.functionResponses().isEmpty()) {
             for (Map.Entry<String, Object> entry : actions.stateDelta().entrySet()) {
+                // 内部授权和路由状态不是对话内容，不能通过 SSE 暴露给页面。
+                if (Set.of("accessLease", "terminalSessionId").contains(entry.getKey())) continue;
                 String stateKey = scope + "|" + entry.getKey();
                 if ("REMOVED".equals(entry.getValue()) || !emittedStateKeys.add(stateKey)) {
                     continue;
